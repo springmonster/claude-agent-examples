@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>第八期：Hooks 生命周期</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700;900&family=JetBrains+Mono:wght@400;600;700&display=swap');
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#050B14;overflow:hidden;font-family:'IBM Plex Sans','PingFang SC',sans-serif;color:#E2E8F0}
+.deck{position:relative;width:100%;height:100%;overflow:hidden}
+.slide{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .4s ease}
+.slide.active{opacity:1;pointer-events:all}
+
+.nav{position:fixed;bottom:2vh;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:1.2vw;background:rgba(2,8,16,.85);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(12px);padding:.6vh 1.4vw;border-radius:999px;z-index:1000}
+.nav-btn{width:2.4vw;height:2.4vw;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#64748B;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:.9vw;transition:all .2s;user-select:none}
+.nav-btn:hover{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.3);color:#22C55E}
+.nav-dots{display:flex;gap:.5vw;align-items:center}
+.nav-dot{width:.5vw;height:.5vw;border-radius:50%;background:rgba(255,255,255,.12);cursor:pointer;transition:all .2s}
+.nav-dot.on{background:#22C55E;box-shadow:0 0 6px #22C55E;width:1.4vw;border-radius:3px}
+.nav-count{font-family:'JetBrains Mono',monospace;font-size:.7vw;color:#334155;min-width:3vw;text-align:center}
+
+.bg{position:absolute;inset:0;pointer-events:none}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(34,197,94,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(34,197,94,.03) 1px,transparent 1px);background-size:5vw 5vw}
+.top-bar{position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#22C55E,#22D3EE 40%,#6366F1 70%,#FB923C);z-index:50}
+.glow-l{position:absolute;width:55vw;height:100%;background:radial-gradient(ellipse at left center,rgba(34,197,94,.08) 0%,transparent 60%)}
+.glow-r{position:absolute;width:34vw;height:65%;bottom:-10%;right:-5%;background:radial-gradient(circle,rgba(251,146,60,.07) 0%,transparent 65%)}
+.glow-c{position:absolute;width:60vw;height:80vh;top:10%;left:20%;background:radial-gradient(ellipse,rgba(99,102,241,.06) 0%,transparent 65%)}
+.glow-g{position:absolute;width:58vw;height:80vh;top:10%;left:5%;background:radial-gradient(ellipse,rgba(34,197,94,.07) 0%,transparent 65%)}
+.glow-o{position:absolute;width:55vw;height:80vh;top:12%;left:25%;background:radial-gradient(ellipse,rgba(251,146,60,.06) 0%,transparent 65%)}
+
+.page-id{position:absolute;top:1.8vw;left:3vw;font-family:'JetBrains Mono',monospace;font-size:.72vw;color:#1E3A2A;z-index:20}
+.page-id span{color:#22C55E}
+.tag{font-family:'JetBrains Mono',monospace;font-size:.72vw;letter-spacing:.14em;color:#22C55E;margin-bottom:.8vw}
+.desc{font-size:.95vw;color:#64748B;line-height:1.7;margin-bottom:1.35vw;text-wrap:pretty}
+.h-big{font-size:3.2vw;font-weight:900;letter-spacing:-.02em;line-height:1.1;color:#F8FAFC}
+.h-mid{font-size:2.45vw;font-weight:900;letter-spacing:-.02em;line-height:1.12;color:#F8FAFC}
+.grad-g{background:linear-gradient(120deg,#22C55E,#4ADE80);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.grad-c{background:linear-gradient(120deg,#22D3EE,#67E8F9);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.grad-o{background:linear-gradient(120deg,#FB923C,#FDBA74);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.t-g{color:#22C55E}.t-c{color:#22D3EE}.t-o{color:#FB923C}.t-i{color:#818CF8}
+.chip-row{display:flex;flex-wrap:wrap;gap:.6vw;margin-top:1vw}
+.chip{font-family:'JetBrains Mono',monospace;font-size:.72vw;padding:.3vw .8vw;border-radius:999px;border:1px solid rgba(34,197,94,.25);background:rgba(34,197,94,.08);color:#22C55E}
+.chip.cyan{border-color:rgba(34,211,238,.3);background:rgba(34,211,238,.08);color:#22D3EE}
+.chip.orange{border-color:rgba(251,146,60,.3);background:rgba(251,146,60,.08);color:#FB923C}
+.note-box{display:flex;align-items:flex-start;gap:.8vw;padding:.9vw 1.1vw;background:rgba(34,197,94,.04);border:1px solid rgba(34,197,94,.18);border-radius:.5vw;border-left:3px solid #22C55E}
+.note-icon{font-family:'JetBrains Mono',monospace;font-size:.65vw;font-weight:700;color:#22C55E;flex-shrink:0;margin-top:.1vw}
+.note-text{font-size:.86vw;color:#4B6741;line-height:1.6}
+.note-text strong{color:#22C55E}
+.dot{width:.65vw;height:.65vw;border-radius:50%}.dot-r{background:#FF5F57}.dot-y{background:#FEBC2E}.dot-g{background:#28C840}
+.terminal,.code-card{background:#020810;border:1px solid rgba(34,197,94,.18);border-radius:.7vw;overflow:hidden;box-shadow:0 0 3vw rgba(34,197,94,.06)}
+.term-bar,.c-head{display:flex;align-items:center;gap:.5vw;padding:.7vw 1vw;background:rgba(255,255,255,.03);border-bottom:1px solid rgba(255,255,255,.05)}
+.term-title,.c-label{margin:0 auto;font-family:'JetBrains Mono',monospace;font-size:.72vw;color:#334155}
+.term-body,.c-body{padding:1.1vw 1.3vw;font-family:'JetBrains Mono',monospace;font-size:.82vw;line-height:1.95;color:#64748B}
+.prompt{color:#22C55E}.out{color:#94A3B8}.warn{color:#FB923C}.dim{color:#334155}
+.art-card{position:relative;border-radius:.72vw;overflow:hidden;border:1px solid rgba(255,255,255,.07);background:#020810;box-shadow:0 0 3vw rgba(34,197,94,.055)}
+.art-card img{display:block;width:100%;height:100%;object-fit:cover;filter:saturate(1.04) contrast(1.04)}
+.art-card:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,11,20,.18),transparent 45%,rgba(5,11,20,.16));pointer-events:none}
+
+/* cover */
+#s0 .wrap{position:relative;z-index:10;display:grid;grid-template-columns:1fr 28vw;height:100%}
+#s0 .left{display:flex;flex-direction:column;justify-content:center;padding:4vw 3vw 4vw 5vw;border-right:1px solid rgba(34,197,94,.08)}
+#s0 .chip-top{display:inline-flex;align-items:center;gap:.6vw;font-family:'JetBrains Mono',monospace;font-size:.82vw;letter-spacing:.12em;color:#22C55E;margin-bottom:1.6vw}
+#s0 .chip-dot{width:.5vw;height:.5vw;background:#22C55E;border-radius:50%;box-shadow:0 0 6px #22C55E}
+#s0.slide.active .chip-dot{animation:blink 1.8s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1;box-shadow:0 0 6px #22C55E}50%{opacity:.3;box-shadow:none}}
+#s0 .h1{font-size:6.5vw;font-weight:900;line-height:.95;letter-spacing:-.03em;color:#F8FAFC;margin-bottom:.3vw}
+#s0 .h1-green{font-size:6.5vw;font-weight:900;line-height:.95;letter-spacing:-.03em;background:linear-gradient(120deg,#22C55E,#4ADE80 60%,#86EFAC);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;margin-bottom:2.5vw}
+#s0 .terminal{max-width:40vw}
+#s0 .term-body{font-size:.9vw;line-height:2}
+#s0 .l{display:flex;gap:1vw;align-items:baseline}
+#s0 .ln{color:#1E3A2A;width:1vw;flex-shrink:0;font-size:.75vw;user-select:none}
+#s0 .kw{color:#6366F1}#s0 .fn{color:#22C55E}#s0 .cm{color:#1E3A2A;font-style:italic}#s0 .va{color:#E2E8F0}#s0 .st{color:#FB923C}
+#s0 .cursor{display:inline-block;width:.6vw;height:1.1vw;background:#22C55E;margin-left:2px;vertical-align:middle}
+#s0.slide.active .cursor{animation:cur 1.1s step-end infinite}
+@keyframes cur{0%,100%{opacity:1}50%{opacity:0}}
+#s0 .right{display:flex;flex-direction:column;justify-content:center;padding:3vw 3vw 3vw 2.5vw}
+#s0 .sec-label{font-family:'JetBrains Mono',monospace;font-size:.68vw;letter-spacing:.16em;color:#1E3A2A;margin-bottom:1.4vw}
+#s0 .step{display:flex;align-items:center;gap:1vw;padding:.8vw 1.1vw;border-radius:.5vw;margin-bottom:.5vw;border:1px solid rgba(255,255,255,.04);background:rgba(255,255,255,.015);position:relative}
+#s0 .step.hi{border-color:rgba(34,197,94,.28);background:rgba(34,197,94,.05);box-shadow:0 0 1.5vw rgba(34,197,94,.05)}
+#s0 .step:not(:last-child)::after{content:'';position:absolute;left:1.9vw;bottom:-.55vw;width:1px;height:.55vw;background:rgba(255,255,255,.06)}
+#s0 .step.hi:not(:last-child)::after{background:rgba(34,197,94,.2)}
+#s0 .ico{width:1.9vw;height:1.9vw;border-radius:.4vw;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.72vw;font-weight:700;background:rgba(255,255,255,.04);color:#334155;border:1px solid rgba(255,255,255,.06)}
+#s0 .step.hi .ico{background:rgba(34,197,94,.12);color:#22C55E;border-color:rgba(34,197,94,.3);box-shadow:0 0 .8vw rgba(34,197,94,.15)}
+#s0 .sname{font-size:.95vw;font-weight:600;color:#64748B;line-height:1;margin-bottom:.2vw}
+#s0 .step.hi .sname{color:#E2E8F0}
+#s0 .shint{font-family:'JetBrains Mono',monospace;font-size:.68vw;color:#1A2E1E}
+#s0 .step.hi .shint{color:#1E5C2A}
+#s0 .badge{font-family:'JetBrains Mono',monospace;font-size:.62vw;font-weight:700;padding:.2vw .5vw;border-radius:.3vw;background:rgba(34,197,94,.1);color:#22C55E;border:1px solid rgba(34,197,94,.2);letter-spacing:.08em}
+#s0 .footer{position:absolute;bottom:1.5vw;left:5vw;right:3vw;display:flex;align-items:center;justify-content:space-between;z-index:20;font-family:'JetBrains Mono',monospace;font-size:.72vw;color:#0F2A18}
+#s0 .footer span{color:#166534}
+
+/* S1 hook metaphor */
+#s1 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:.9fr 1.1fr;padding:4vw 4vw 3vw;gap:3vw}
+#s1 .left,#s1 .right{display:flex;flex-direction:column;justify-content:center}
+#s1 .art-card{height:24vw;border-color:rgba(34,211,238,.18)}
+.map-pair{display:grid;grid-template-columns:1fr 1fr;gap:.9vw;margin-top:1vw}
+.map-card{border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02);border-radius:.65vw;padding:1vw}
+.map-card b{display:block;font-size:.98vw;color:#E2E8F0;margin-bottom:.35vw}
+.map-card span{font-size:.78vw;line-height:1.55;color:#64748B}
+.hook-strip{display:flex;gap:.75vw;margin-top:1vw}
+.hook-tag{flex:1;text-align:center;border:1px solid rgba(34,197,94,.25);background:rgba(34,197,94,.07);border-radius:.5vw;padding:.65vw .5vw;font-family:'JetBrains Mono',monospace;font-size:.66vw;color:#86EFAC}
+
+/* S2 agent hooks */
+#s2 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:.95fr 1.05fr;padding:4vw 4vw 3vw;gap:3vw}
+#s2 .left,#s2 .right{display:flex;flex-direction:column;justify-content:center}
+#s2 .art-card{height:19vw;border-color:rgba(34,197,94,.2);margin-bottom:1vw}
+.station-list{display:flex;flex-direction:column;gap:.65vw;margin-top:.2vw}
+.station{display:grid;grid-template-columns:2.2vw 1fr auto;align-items:center;gap:.8vw;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.018);border-radius:.55vw;padding:.62vw .78vw}
+.st-no{width:2.2vw;height:2.2vw;border-radius:.42vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.62vw;color:#22C55E;background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.25)}
+.st-name{font-size:.82vw;font-weight:800;color:#E2E8F0}.st-sub{font-family:'JetBrains Mono',monospace;font-size:.56vw;color:#475569;margin-top:.12vw}
+.st-hook{font-family:'JetBrains Mono',monospace;font-size:.58vw;border:1px solid rgba(34,211,238,.25);border-radius:999px;padding:.18vw .48vw;color:#22D3EE;background:rgba(34,211,238,.06)}
+
+/* S3 build skeleton */
+#s3 .wrap{position:relative;z-index:10;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:3vw 5vw}
+.build-grid{display:grid;grid-template-columns:1fr .3fr 1fr .3fr 1fr;gap:.8vw;align-items:center;width:100%;max-width:82vw;margin-top:1.5vw}
+.build-card{min-height:13vw;border-radius:.8vw;padding:1.35vw;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.02)}
+.build-card.g{border-color:rgba(34,197,94,.34);background:rgba(34,197,94,.045)}
+.build-card.c{border-color:rgba(34,211,238,.34);background:rgba(34,211,238,.045)}
+.build-card.o{border-color:rgba(251,146,60,.34);background:rgba(251,146,60,.045)}
+.build-label{font-family:'JetBrains Mono',monospace;font-size:.68vw;color:#475569;margin-bottom:.65vw}
+.build-title{font-size:1.4vw;font-weight:900;color:#E2E8F0;margin-bottom:.5vw}
+.build-card.g .build-title{color:#22C55E}.build-card.c .build-title{color:#22D3EE}.build-card.o .build-title{color:#FB923C}
+.build-copy{font-size:.82vw;color:#64748B;line-height:1.6}
+.build-arrow{font-size:1.3vw;color:#1E3A2A;text-align:center}
+.tiny-code{font-family:'JetBrains Mono',monospace;font-size:.62vw;color:#94A3B8;background:#020810;border:1px solid rgba(255,255,255,.06);border-radius:.45vw;padding:.55vw .7vw;margin-top:.85vw}
+
+/* S4 trigger points */
+#s4 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:.9fr 1.1fr;padding:4vw 4vw 3vw;gap:3vw}
+#s4 .left,#s4 .right{display:flex;flex-direction:column;justify-content:center}
+.metro-line{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:.7vw;padding:2.5vw 1vw 1.1vw;border:1px solid rgba(255,255,255,.06);border-radius:.8vw;background:rgba(255,255,255,.018);margin-top:.9vw}
+.metro-line:before{content:"";position:absolute;left:2vw;right:2vw;top:2vw;height:2px;background:linear-gradient(90deg,#22C55E,#22D3EE,#FB923C,#818CF8)}
+.metro-station{position:relative;text-align:center;border:1px solid rgba(34,197,94,.18);border-radius:.55vw;padding:1.4vw .55vw .75vw;background:rgba(2,8,16,.62)}
+.metro-station:before{content:"";position:absolute;left:50%;top:-1.04vw;transform:translateX(-50%);width:1.2vw;height:1.2vw;border-radius:50%;background:#020810;border:1px solid rgba(34,197,94,.4);box-shadow:0 0 1vw rgba(34,197,94,.18)}
+.metro-name{font-size:.8vw;font-weight:800;color:#E2E8F0;margin-bottom:.2vw}.metro-sub{font-family:'JetBrains Mono',monospace;font-size:.55vw;color:#64748B;line-height:1.35}
+#s4.slide.active .metro-station:before{animation:stationpulse 3.2s ease-in-out infinite}
+#s4.slide.active .metro-station:nth-child(2):before{animation-delay:.25s}#s4.slide.active .metro-station:nth-child(3):before{animation-delay:.5s}#s4.slide.active .metro-station:nth-child(4):before{animation-delay:.75s}
+@keyframes stationpulse{0%,100%{box-shadow:0 0 .3vw rgba(34,197,94,.08)}50%{box-shadow:0 0 1.4vw rgba(34,197,94,.3)}}
+.trigger-list{display:flex;flex-direction:column;gap:.65vw;margin-top:.8vw}
+.trigger{display:grid;grid-template-columns:2.15vw 1fr;gap:.75vw;align-items:center;padding:.7vw .85vw;border-radius:.55vw;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.018)}
+.trigger-key{width:2.15vw;height:2.15vw;border-radius:.4vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.6vw;color:#22C55E;border:1px solid rgba(34,197,94,.25);background:rgba(34,197,94,.08)}
+.trigger b{display:block;font-size:.82vw;color:#E2E8F0}.trigger span{font-family:'JetBrains Mono',monospace;font-size:.56vw;color:#475569}
+
+/* S5 execution structure */
+#s5 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:.95fr 1.05fr;padding:4vw 4vw 3vw;gap:3vw}
+#s5 .left,#s5 .right{display:flex;flex-direction:column;justify-content:center}
+.question-flow{display:grid;grid-template-columns:1fr .25fr 1fr .25fr 1fr;align-items:stretch;gap:.55vw;margin-top:1.2vw}
+.qcard{border-radius:.7vw;padding:1.1vw;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02);min-height:8.3vw}
+.qcard.g{border-color:rgba(34,197,94,.33);background:rgba(34,197,94,.045)}
+.qcard.c{border-color:rgba(34,211,238,.33);background:rgba(34,211,238,.045)}
+.qcard.o{border-color:rgba(251,146,60,.33);background:rgba(251,146,60,.045)}
+.qhead{font-size:1.05vw;font-weight:900;color:#E2E8F0;margin-bottom:.45vw}
+.qcard.g .qhead{color:#22C55E}.qcard.c .qhead{color:#22D3EE}.qcard.o .qhead{color:#FB923C}
+.qcopy{font-size:.76vw;color:#64748B;line-height:1.55}.qterm{font-family:'JetBrains Mono',monospace;font-size:.58vw;color:#94A3B8;margin-top:.55vw}
+.decision-list{display:grid;grid-template-columns:repeat(2,1fr);gap:.75vw;margin-top:.9vw}
+.decision{border-radius:.55vw;padding:.75vw;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.018)}
+.decision b{font-family:'JetBrains Mono',monospace;font-size:.72vw;color:#22C55E}.decision span{display:block;font-size:.68vw;color:#64748B;line-height:1.45;margin-top:.24vw}
+
+/* S6 demos */
+#s6 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:1fr 1.05fr;padding:4vw 4vw 3vw;gap:3vw}
+#s6 .left,#s6 .right{display:flex;flex-direction:column;justify-content:center}
+#s6 .terminal{border-color:rgba(251,146,60,.2);box-shadow:0 0 3vw rgba(251,146,60,.05)}
+.demo-rail{display:flex;flex-direction:column;gap:.55vw;margin-top:.9vw}
+.demo-step{display:grid;grid-template-columns:2.2vw 1fr 5vw;gap:.75vw;align-items:center;padding:.66vw .75vw;border:1px solid rgba(255,255,255,.07);border-radius:.55vw;background:rgba(255,255,255,.018)}
+.demo-num{width:2.2vw;height:2.2vw;border-radius:.45vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.62vw;border:1px solid rgba(34,197,94,.25);background:rgba(34,197,94,.08);color:#22C55E}
+.demo-title{font-size:.82vw;font-weight:800;color:#E2E8F0;margin-bottom:.1vw}
+.demo-sub{font-family:'JetBrains Mono',monospace;font-size:.58vw;color:#475569;line-height:1.45}
+.demo-result{font-family:'JetBrains Mono',monospace;font-size:.58vw;text-align:center;border-radius:.35vw;padding:.25vw .35vw;border:1px solid rgba(255,255,255,.08)}
+.demo-result.pass{color:#22C55E;border-color:rgba(34,197,94,.3);background:rgba(34,197,94,.08)}
+.demo-result.rewrite{color:#22D3EE;border-color:rgba(34,211,238,.28);background:rgba(34,211,238,.07)}
+.demo-result.deny{color:#FB923C;border-color:rgba(251,146,60,.3);background:rgba(251,146,60,.08)}
+.demo-result.ask{color:#818CF8;border-color:rgba(129,140,248,.3);background:rgba(129,140,248,.08)}
+#s6.slide.active .demo-step{animation:railpulse 5.6s ease-in-out infinite}
+#s6.slide.active .demo-step:nth-child(2){animation-delay:.35s}#s6.slide.active .demo-step:nth-child(3){animation-delay:.7s}#s6.slide.active .demo-step:nth-child(4){animation-delay:1.05s}#s6.slide.active .demo-step:nth-child(5){animation-delay:1.4s}
+@keyframes railpulse{0%,36%,100%{border-color:rgba(255,255,255,.07)}12%{border-color:rgba(34,197,94,.38);box-shadow:0 0 1.2vw rgba(34,197,94,.1)}}
+
+/* S7 safety */
+#s7 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:1fr 1fr;padding:4vw 4vw 3vw;gap:3vw}
+#s7 .left,#s7 .right{display:flex;flex-direction:column;justify-content:center}
+.safety-compare{display:grid;grid-template-columns:1fr 1fr;gap:1vw;margin-top:1.1vw}
+.safe-card{border-radius:.75vw;padding:1.2vw;border:1px solid rgba(34,197,94,.32);background:rgba(34,197,94,.045)}
+.safe-card.bad{border-color:rgba(251,146,60,.32);background:rgba(251,146,60,.045)}
+.safe-card b{font-size:1.05vw;color:#E2E8F0}.safe-card p{font-size:.76vw;line-height:1.6;color:#64748B;margin-top:.55vw}
+.warn-list{display:flex;flex-direction:column;gap:.65vw;margin-top:1vw}
+.warn-card{display:flex;align-items:flex-start;gap:.8vw;padding:.72vw .9vw;border-radius:.55vw;border:1px solid rgba(251,146,60,.24);background:rgba(251,146,60,.045)}
+.warn-icon{width:2vw;height:2vw;border-radius:.4vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.62vw;color:#FB923C;background:rgba(251,146,60,.1);border:1px solid rgba(251,146,60,.25);flex-shrink:0}
+.warn-title{font-size:.86vw;font-weight:800;color:#E2E8F0}.warn-copy{font-family:'JetBrains Mono',monospace;font-size:.58vw;color:#A66737;line-height:1.45;margin-top:.12vw}
+
+/* S8 recap */
+#s8 .wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:.95fr 1.05fr;padding:4vw 4vw 3vw;gap:3vw}
+#s8 .left,#s8 .right{display:flex;flex-direction:column;justify-content:center}
+#s8 .h-big{font-size:3vw;line-height:1.08;padding-bottom:.22vw}
+.role-stack{display:flex;flex-direction:column;gap:.75vw;margin-top:1.15vw}
+.role-card{display:grid;grid-template-columns:3vw 1fr;gap:.9vw;align-items:center;padding:.9vw 1vw;border-radius:.65vw;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02)}
+.role-card.g{border-color:rgba(34,197,94,.34);background:rgba(34,197,94,.045)}
+.role-card.c{border-color:rgba(34,211,238,.34);background:rgba(34,211,238,.045)}
+.role-card.o{border-color:rgba(251,146,60,.34);background:rgba(251,146,60,.045)}
+.role-icon{width:3vw;height:3vw;border-radius:.55vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.72vw;font-weight:800;border:1px solid rgba(255,255,255,.12);background:#020810}
+.role-card.g .role-icon,.role-card.g .role-name{color:#22C55E}.role-card.c .role-icon,.role-card.c .role-name{color:#22D3EE}.role-card.o .role-icon,.role-card.o .role-name{color:#FB923C}
+.role-name{font-size:1.12vw;font-weight:900;margin-bottom:.18vw}.role-copy{font-size:.78vw;color:#64748B;line-height:1.5}.role-code{font-family:'JetBrains Mono',monospace;font-size:.58vw;color:#475569;margin-top:.22vw}
+.role-arrow{height:.9vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:.72vw;color:#1E3A2A}
+#s8.slide.active .role-card{animation:recapglow 4.8s ease-in-out infinite}
+#s8.slide.active .role-card.c{animation-delay:.35s}#s8.slide.active .role-card.o{animation-delay:.7s}
+@keyframes recapglow{0%,35%,100%{box-shadow:none}14%{box-shadow:0 0 1.4vw rgba(34,197,94,.12)}}
+.hook-card{border:1px solid rgba(34,197,94,.22);background:rgba(2,8,16,.72);border-radius:.85vw;overflow:hidden;box-shadow:0 0 3vw rgba(34,197,94,.06);margin-top:1.15vw}
+.hook-card-head{display:flex;align-items:center;justify-content:space-between;padding:.85vw 1vw;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03)}
+.hook-card-title{font-size:.9vw;font-weight:900;color:#E2E8F0}.hook-card-tag{font-family:'JetBrains Mono',monospace;font-size:.58vw;color:#22C55E;border:1px solid rgba(34,197,94,.28);border-radius:999px;padding:.18vw .55vw;background:rgba(34,197,94,.07)}
+.hook-steps{display:grid;grid-template-columns:1fr 1fr;gap:.75vw;padding:1vw}
+.hook-step{position:relative;min-height:7vw;border:1px solid rgba(255,255,255,.07);border-radius:.62vw;background:rgba(255,255,255,.018);padding:.9vw}
+.hook-step:before{content:attr(data-no);position:absolute;top:.75vw;right:.75vw;font-family:'JetBrains Mono',monospace;font-size:.6vw;color:#1E3A2A}
+.hook-step b{display:block;font-family:'JetBrains Mono',monospace;font-size:.72vw;margin-bottom:.38vw}.hook-step span{display:block;font-size:.75vw;color:#64748B;line-height:1.48}
+.hook-step.g b{color:#22C55E}.hook-step.c b{color:#22D3EE}.hook-step.o b{color:#FB923C}.hook-step.i b{color:#818CF8}
+#s8.slide.active .hook-step{animation:stepflash 5.6s ease-in-out infinite}
+#s8.slide.active .hook-step:nth-child(2){animation-delay:.35s}#s8.slide.active .hook-step:nth-child(3){animation-delay:.7s}#s8.slide.active .hook-step:nth-child(4){animation-delay:1.05s}
+@keyframes stepflash{0%,34%,100%{border-color:rgba(255,255,255,.07)}12%{border-color:rgba(34,211,238,.35);box-shadow:0 0 1vw rgba(34,211,238,.08)}}
+.final-line{margin-top:.9vw;padding:.78vw .95vw;border-radius:.55vw;border:1px solid rgba(34,197,94,.2);background:rgba(34,197,94,.04);font-size:.82vw;color:#86EFAC;line-height:1.5}
+
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="deck">
+
+<div class="slide active" id="s0" data-screen-label="01 Cover">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-r"></div></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="chip-top"><div class="chip-dot"></div>AGENT RUNTIME &nbsp;·&nbsp; HOOKS &nbsp;·&nbsp; CHECKPOINTS</div>
+      <div class="h1">Agent</div>
+      <div class="h1-green">Hooks</div>
+      <div class="terminal">
+        <div class="term-bar"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div><div class="term-title">step12_hooks.py — python</div></div>
+        <div class="term-body">
+          <div class="l"><span class="ln">1</span><span class="cm"># 给 Agent 主流程加检查挂点</span></div>
+          <div class="l"><span class="ln">2</span><span class="va">registry</span><span class="kw">.</span><span class="fn">register</span><span class="va">(ToolPolicyHook())</span></div>
+          <div class="l"><span class="ln">3</span><span class="va">decision </span><span class="kw">= </span><span class="va">hooks</span><span class="kw">.</span><span class="fn">emit</span><span class="va">(</span><span class="st">"before_tool_call"</span><span class="va">, ctx)</span></div>
+          <div class="l"><span class="ln">4</span><span class="kw">if </span><span class="va">decision:</span></div>
+          <div class="l"><span class="ln">5</span><span class="va">&nbsp;&nbsp;</span><span class="kw">return </span><span class="va">decision</span></div>
+          <div class="l"><span class="ln">6</span><span class="va">output </span><span class="kw">= </span><span class="fn">run_tool</span><span class="va">(ctx)</span><span class="cursor"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="sec-label">// THIS EPISODE</div>
+      <div class="step"><div class="ico">01</div><div><div class="sname">Hooks 是什么</div><div class="shint">生活挂钩 -> 流程挂点</div></div></div>
+      <div class="step hi"><div class="ico">02</div><div style="flex:1"><div class="sname">Agent Hooks</div><div class="shint">before / after / stop</div></div><div class="badge">CORE</div></div>
+      <div class="step"><div class="ico">03</div><div><div class="sname">怎么搭起来</div><div class="shint">Hook / Registry / Runner</div></div></div>
+      <div class="step"><div class="ico">04</div><div><div class="sname">能控制什么</div><div class="shint">审计、改写、拒绝、确认</div></div></div>
+    </div>
+  </div>
+  <div class="footer"><div>Hook → Registry → Runner → Decision</div><div>9 页 · 小白版</div></div>
+</div>
+
+<div class="slide" id="s1" data-screen-label="02 Hook Meaning">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-c"></div></div>
+  <div class="page-id">// 第 2 页 &nbsp;—&nbsp; <span>从“钩子”这个意思切入</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">Hook 直译是钩子</div>
+      <div class="h-big">重点不是钓鱼<br><span class="grad-g">是“挂上去”</span></div>
+      <div class="desc">生活里的挂钩，本身不做事。它只是预留一个位置，让你需要的时候，把钥匙、牌子、工具挂上去。</div>
+      <div class="map-pair">
+        <div class="map-card"><b>生活里</b><span>墙上有挂钩，钥匙来了就挂上去。墙不用重建。</span></div>
+        <div class="map-card"><b>Agent 里</b><span>流程里有挂点，日志、安全、审计来了就挂上去。主循环不用重写。</span></div>
+      </div>
+      <div class="hook-strip"><div class="hook-tag">日志卡</div><div class="hook-tag">安全卡</div><div class="hook-tag">审计卡</div><div class="hook-tag">改写卡</div></div>
+    </div>
+    <div class="right">
+      <div class="art-card"><img src="assets/hooks/hooks-metaphor-rail.png" alt="生活挂钩过渡到 Agent 流程挂点"></div>
+      <div class="note-box" style="margin-top:1vw">
+        <div class="note-icon">白</div>
+        <div class="note-text">Hook 不是主流程本身。它像挂点：主流程照常走，需要额外检查时，把一张规则卡挂上去。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s2" data-screen-label="03 Agent Hooks">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-g"></div><div class="glow-r"></div></div>
+  <div class="page-id">// 第 3 页 &nbsp;—&nbsp; <span>正式引入 Agent Hooks</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">Agent Hooks</div>
+      <div class="h-big">把 Agent 想成<br><span class="grad-c">一条安检线</span></div>
+      <div class="desc">用户输入进来，模型想一想，工具真去做，最后准备结束。每过一站，都可以挂一张检查卡。</div>
+      <div class="station-list">
+        <div class="station"><div class="st-no">1</div><div><div class="st-name">进站：用户输入</div><div class="st-sub">要不要记录、要不要补上下文</div></div><div class="st-hook">挂点</div></div>
+        <div class="station"><div class="st-no">2</div><div><div class="st-name">候车：模型调用</div><div class="st-sub">要不要限流、要不要改 system prompt</div></div><div class="st-hook">挂点</div></div>
+        <div class="station"><div class="st-no">3</div><div><div class="st-name">过闸：工具执行</div><div class="st-sub">要不要拦危险命令、改路径、做审计</div></div><div class="st-hook">挂点</div></div>
+        <div class="station"><div class="st-no">4</div><div><div class="st-name">出站：准备结束</div><div class="st-sub">结果够不够好，要不要继续补一轮</div></div><div class="st-hook">挂点</div></div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="art-card"><img src="assets/hooks/hooks-agent-gates.png" alt="Agent 流程穿过多个安检挂点"></div>
+      <div class="note-box">
+        <div class="note-icon">要</div>
+        <div class="note-text">Agent Hooks 的重要性：把安全、日志、审计、改写这些“横切逻辑”，从主循环里拆出来。</div>
+      </div>
+      <div class="chip-row"><span class="chip">主流程更干净</span><span class="chip cyan">规则集中管理</span><span class="chip orange">危险动作先拦截</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s3" data-screen-label="04 Build Skeleton">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-c"></div></div>
+  <div class="page-id">// 第 4 页 &nbsp;—&nbsp; <span>搭建骨架</span></div>
+  <div class="wrap">
+    <div class="tag">不先讲代码，先讲骨架</div>
+    <div class="h-big" style="text-align:center">搭 Agent Hooks<br><span class="grad-g">只要三块</span></div>
+    <div class="build-grid">
+      <div class="build-card g">
+        <div class="build-label">// Hook</div>
+        <div class="build-title">规则卡</div>
+        <div class="build-copy">一张卡只管一件事：记录日志、拦危险命令、改写路径、问用户确认。</div>
+        <div class="tiny-code">before_tool_call(ctx)</div>
+      </div>
+      <div class="build-arrow">→</div>
+      <div class="build-card c">
+        <div class="build-label">// Registry</div>
+        <div class="build-title">挂卡架</div>
+        <div class="build-copy">把很多规则卡按顺序挂起来。某个节点到了，就一张张问：你要不要处理？</div>
+        <div class="tiny-code">emit(event, ctx)</div>
+      </div>
+      <div class="build-arrow">→</div>
+      <div class="build-card o">
+        <div class="build-label">// Runner</div>
+        <div class="build-title">主流程</div>
+        <div class="build-copy">Agent 继续跑自己的流程。只是在关键站点停一下，触发挂在那里的规则卡。</div>
+        <div class="tiny-code">model -> tool -> result</div>
+      </div>
+    </div>
+    <div class="note-box" style="margin-top:1.4vw;max-width:70vw">
+      <div class="note-icon">记</div>
+      <div class="note-text">小白先记这句话：Hook 是规则卡，Registry 是挂卡架，Runner 是过站的 Agent 主流程。</div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s4" data-screen-label="05 Trigger Points">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-r"></div></div>
+  <div class="page-id">// 第 5 页 &nbsp;—&nbsp; <span>挂点放在哪里</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">触发位置</div>
+      <div class="h-big">不是到处乱挂<br><span class="grad-g">只挂关键站点</span></div>
+      <div class="desc">Agent 一轮运行里，真正需要检查的地方不多。教学版保留五个常见位置，对应一轮对话从开始到结束的边界。</div>
+      <div class="trigger-list">
+        <div class="trigger"><div class="trigger-key">前</div><div><b>before_turn</b><span>一轮开始前：注入上下文、限流、补 system prompt</span></div></div>
+        <div class="trigger"><div class="trigger-key">后</div><div><b>after_turn</b><span>模型返回后：记录耗时、保存模型输出</span></div></div>
+        <div class="trigger"><div class="trigger-key">工</div><div><b>before_tool_call</b><span>工具执行前：拦危险命令、敏感文件、人工确认</span></div></div>
+        <div class="trigger"><div class="trigger-key">回</div><div><b>after_tool_call</b><span>工具执行后：审计统计、整理结果、截断长输出</span></div></div>
+        <div class="trigger"><div class="trigger-key">停</div><div><b>on_stop</b><span>准备结束时：最后检查，必要时提醒再补一轮</span></div></div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="tag">一条主流程线</div>
+      <div class="h-mid">输入 → 模型 → 工具 → 结束</div>
+      <div class="metro-line">
+        <div class="metro-station"><div class="metro-name">输入站</div><div class="metro-sub">补上下文<br>记用户请求</div></div>
+        <div class="metro-station"><div class="metro-name">模型站</div><div class="metro-sub">限流<br>改 system prompt</div></div>
+        <div class="metro-station"><div class="metro-name">工具站</div><div class="metro-sub">拦危险命令<br>改工具参数</div></div>
+        <div class="metro-station"><div class="metro-name">出站口</div><div class="metro-sub">质量检查<br>必要时继续</div></div>
+      </div>
+      <div class="note-box" style="margin-top:1vw">
+        <div class="note-icon">白</div>
+        <div class="note-text">Before 就像进闸前安检，After 更像摄像头和记录本。能不能拦住危险动作，关键看你挂在哪一站。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s5" data-screen-label="06 Execution Shape">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-g"></div></div>
+  <div class="page-id">// 第 6 页 &nbsp;—&nbsp; <span>一张规则卡怎么工作</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">执行结构</div>
+      <div class="h-big">一张 Hook 卡<br><span class="grad-c">三问一结果</span></div>
+      <div class="desc">口径定死：前三步是问题，最后一步是结果。三问对应 Event、Matcher、Handler；结果单独叫 Decision。</div>
+      <div class="question-flow">
+        <div class="qcard g"><div class="qhead">谁路过？</div><div class="qcopy">现在发生的是模型调用，还是工具调用？</div><div class="qterm">Event</div></div>
+        <div class="build-arrow">→</div>
+        <div class="qcard c"><div class="qhead">我管吗？</div><div class="qcopy">这张卡只管写文件，还是只管命令？</div><div class="qterm">Matcher</div></div>
+        <div class="build-arrow">→</div>
+        <div class="qcard o"><div class="qhead">怎么处理？</div><div class="qcopy">读取 ctx，判断风险，决定要不要改参数或写日志。</div><div class="qterm">Handler</div></div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="tag">一结果</div>
+      <div class="h-mid">处理完，返回一个 Decision</div>
+      <div class="decision-list">
+        <div class="decision"><b>allow</b><span>放行。也可以顺手把参数改一下。</span></div>
+        <div class="decision"><b>deny</b><span>拒绝。工具根本不会执行。</span></div>
+        <div class="decision"><b>ask</b><span>先问人。输入 y 才继续。</span></div>
+        <div class="decision"><b>block</b><span>先别结束。让 Agent 再补一轮。</span></div>
+      </div>
+      <div class="terminal" style="margin-top:1vw">
+        <div class="term-bar"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div><div class="term-title">白话版</div></div>
+        <div class="term-body">
+          <span class="out">工具站有人路过</span><br>
+          <span class="out">这张卡只管 run_command</span><br>
+          <span class="out">Handler 检查命令内容</span><br>
+          <span class="warn">最后返回 Decision: deny</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s6" data-screen-label="07 Demo">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-o"></div></div>
+  <div class="page-id">// 第 7 页 &nbsp;—&nbsp; <span>几个常见结果</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">动手试试 · step12_hooks.py</div>
+      <div class="h-big">一条安检线<br><span class="grad-o">看完五种结果</span></div>
+      <div class="desc">不用先看源码。先看运行效果：一张张规则卡挂上去后，Agent 的动作开始可控。</div>
+      <div class="terminal">
+        <div class="term-bar"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div><div class="term-title">Terminal</div></div>
+        <div class="term-body">
+          <span class="prompt">$</span> python build-agent-example/code/step12_hooks.py<br><br>
+          <span class="dim">你：</span>写 demo_production/report.txt<br>
+          <span class="out">[改写] -> sandbox/demo_production/report.txt</span><br>
+          <span class="out">[审计] write_file -> .hooks_audit.jsonl</span><br><br>
+          <span class="dim">你：</span>执行 destructive-demo --target root<br>
+          <span class="warn">[拒绝] 命中破坏性模式，已拦截</span><br><br>
+          <span class="dim">你：</span>执行 git commit --dry-run -m "hook test"<br>
+          <span class="out">[询问] 输入 y 继续，其余取消</span>
+        </div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="tag">演示轨道</div>
+      <div class="h-mid">每个结果都来自一张 Hook 卡</div>
+      <div class="demo-rail">
+        <div class="demo-step"><div class="demo-num">1</div><div><div class="demo-title">普通写入</div><div class="demo-sub">工具跑完后记一笔</div></div><div class="demo-result pass">audit</div></div>
+        <div class="demo-step"><div class="demo-num">2</div><div><div class="demo-title">沙箱改写</div><div class="demo-sub">危险路径改到安全目录</div></div><div class="demo-result rewrite">rewrite</div></div>
+        <div class="demo-step"><div class="demo-num">3</div><div><div class="demo-title">敏感文件</div><div class="demo-sub">.env / id_rsa / production.yml</div></div><div class="demo-result deny">deny</div></div>
+        <div class="demo-step"><div class="demo-num">4</div><div><div class="demo-title">高敏命令</div><div class="demo-sub">提交 / 发布 / 部署类动作</div></div><div class="demo-result ask">ask</div></div>
+        <div class="demo-step"><div class="demo-num">5</div><div><div class="demo-title">长输出</div><div class="demo-sub">工具结果回来后截短</div></div><div class="demo-result rewrite">trim</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s7" data-screen-label="08 Safety">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-o"></div></div>
+  <div class="page-id">// 第 8 页 &nbsp;—&nbsp; <span>安全边界</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">安全边界</div>
+      <div class="h-big">安检必须<br><span class="grad-o">放在进闸前</span></div>
+      <div class="desc">很多人以为“有 Hook 就安全”。不对。Hook 只是挂点，安全不安全，看你把规则挂在哪里。</div>
+      <div class="safety-compare">
+        <div class="safe-card"><b>Before Hook</b><p>工具执行前检查。发现危险，直接不让过闸。</p></div>
+        <div class="safe-card bad"><b>After Hook</b><p>工具执行后记录。事情已经发生，只能留证据。</p></div>
+      </div>
+      <div class="note-box" style="margin-top:1vw">
+        <div class="note-icon">稳</div>
+        <div class="note-text">能用确定性规则判断的，不要交给模型猜。路径、金额、危险命令，优先写死规则。</div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="tag">三个误区</div>
+      <div class="h-mid">别把 Hook 神化</div>
+      <div class="warn-list">
+        <div class="warn-card"><div class="warn-icon">!</div><div><div class="warn-title">After Hook 不能阻止已经发生的事</div><div class="warn-copy">审计不是安检，它只是记录。</div></div></div>
+        <div class="warn-card"><div class="warn-icon">!</div><div><div class="warn-title">异步 Hook 不适合授权</div><div class="warn-copy">Agent 不等结果，适合日志，不适合付款审批。</div></div></div>
+        <div class="warn-card"><div class="warn-icon">!</div><div><div class="warn-title">LLM 不能当硬边界</div><div class="warn-copy">模型判断有概率性，硬规则要放前面。</div></div></div>
+        <div class="warn-card"><div class="warn-icon">!</div><div><div class="warn-title">Stop Hook 要防递归</div><div class="warn-copy">最多补一次，不要自己叫自己。</div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s8" data-screen-label="09 Recap">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-g"></div><div class="glow-r"></div></div>
+  <div class="page-id">// 第 9 页 &nbsp;—&nbsp; <span>收尾复盘</span></div>
+  <div class="wrap">
+    <div class="left">
+      <div class="tag">最后记住三件东西</div>
+      <div class="h-big">Hook 系统<br><span class="grad-g">三角色</span></div>
+      <div class="desc">Hook 不是单独工作。它要挂到 Registry 里，再由 Runner 在流程边界自动触发。</div>
+      <div class="role-stack">
+        <div class="role-card g">
+          <div class="role-icon">01</div>
+          <div><div class="role-name">Hook</div><div class="role-copy">一张规则卡，写清楚某个挂点要做什么。</div><div class="role-code">before_tool_call(ctx)</div></div>
+        </div>
+        <div class="role-arrow">↓ register()</div>
+        <div class="role-card c">
+          <div class="role-icon">02</div>
+          <div><div class="role-name">Registry</div><div class="role-copy">挂卡架，按注册顺序筛选和触发规则。</div><div class="role-code">emit(event, ctx)</div></div>
+        </div>
+        <div class="role-arrow">↓ runtime boundary</div>
+        <div class="role-card o">
+          <div class="role-icon">03</div>
+          <div><div class="role-name">Runner</div><div class="role-copy">Agent 主流程，经过边界时把事件交给 Registry。</div><div class="role-code">model -> tool -> result</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="right">
+      <div class="tag">一张 Hook 卡内部</div>
+      <div class="h-big">四步跑完<br><span class="grad-c">一次检查</span></div>
+      <div class="desc">口播里的“三问一结果”，放到代码里就是四层模型。</div>
+      <div class="hook-card">
+        <div class="hook-card-head">
+          <div class="hook-card-title">ToolPolicyHook</div>
+          <div class="hook-card-tag">matcher: write_file | run_command</div>
+        </div>
+        <div class="hook-steps">
+          <div class="hook-step g" data-no="01"><b>Event</b><span>什么时候触发？例如工具执行前：before_tool_call。</span></div>
+          <div class="hook-step c" data-no="02"><b>Matcher</b><span>谁路过归我管？例如 write_file 和 run_command。</span></div>
+          <div class="hook-step o" data-no="03"><b>Handler</b><span>具体怎么处理？检查路径、改写参数、拦危险命令。</span></div>
+          <div class="hook-step i" data-no="04"><b>Decision</b><span>返回什么决定？allow、deny、ask、block。</span></div>
+        </div>
+      </div>
+      <div class="final-line">一句话收尾：Hook 是规则卡，Registry 是挂卡架，Runner 是自动触发它们的主流程。</div>
+    </div>
+  </div>
+</div>
+
+</div>
+<div class="nav">
+  <div class="nav-btn" id="prev">&#8592;</div>
+  <div class="nav-dots" id="dots"></div>
+  <div class="nav-count" id="count">1 / 9</div>
+  <div class="nav-btn" id="next">&#8594;</div>
+</div>
+<script>
+const slides = document.querySelectorAll('.slide');
+const dotsEl = document.getElementById('dots');
+const countEl = document.getElementById('count');
+let cur = Number(localStorage.getItem('hooks-deck-slide-v2') || 0);
+if (cur < 0 || cur >= slides.length) cur = 0;
+slides.forEach((slide, i) => {
+  slide.classList.toggle('active', i === cur);
+  const dot = document.createElement('div');
+  dot.className = 'nav-dot' + (i === cur ? ' on' : '');
+  dot.onclick = () => go(i);
+  dotsEl.appendChild(dot);
+});
+countEl.textContent = `${cur + 1} / ${slides.length}`;
+function go(n) {
+  slides[cur].classList.remove('active');
+  dotsEl.children[cur].classList.remove('on');
+  cur = (n + slides.length) % slides.length;
+  slides[cur].classList.add('active');
+  dotsEl.children[cur].classList.add('on');
+  countEl.textContent = `${cur + 1} / ${slides.length}`;
+  localStorage.setItem('hooks-deck-slide-v2', String(cur));
+}
+document.getElementById('prev').onclick = () => go(cur - 1);
+document.getElementById('next').onclick = () => go(cur + 1);
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') { e.preventDefault(); go(cur + 1); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(cur - 1); }
+});
+let touchStartX = 0;
+document.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].screenX; });
+document.addEventListener('touchend', e => {
+  const diff = touchStartX - e.changedTouches[0].screenX;
+  if (Math.abs(diff) > 50) diff > 0 ? go(cur + 1) : go(cur - 1);
+});
+</script>
+</body>
+</html>

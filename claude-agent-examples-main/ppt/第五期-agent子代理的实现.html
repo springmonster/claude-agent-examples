@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>第五期:Agent 子代理的实现</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700;900&family=JetBrains+Mono:wght@400;600;700&display=swap');
+
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#050B14;overflow:hidden;font-family:'IBM Plex Sans','PingFang SC',sans-serif;color:#E2E8F0}
+
+.deck{position:relative;width:100%;height:100%;overflow:hidden}
+.slide{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity 0.4s ease}
+.slide.active{opacity:1;pointer-events:all}
+
+.nav{position:fixed;bottom:2vh;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:1.2vw;background:rgba(2,8,16,0.85);border:0.06vw solid rgba(255,255,255,0.08);backdrop-filter:blur(0.7vw);padding:0.6vh 1.4vw;border-radius:999vw;z-index:1000}
+.nav-btn{width:2.4vw;height:2.4vw;border-radius:50%;border:0.06vw solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:#64748B;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:0.9vw;transition:all 0.2s;user-select:none}
+.nav-btn:hover{background:rgba(34,197,94,0.12);border-color:rgba(34,197,94,0.3);color:#22C55E}
+.nav-dots{display:flex;gap:0.5vw;align-items:center}
+.nav-dot{width:0.5vw;height:0.5vw;border-radius:50%;background:rgba(255,255,255,0.12);cursor:pointer;transition:all 0.2s}
+.nav-dot.on{background:#22C55E;box-shadow:0 0 0.36vw #22C55E;width:1.4vw;border-radius:0.18vw}
+.nav-count{font-family:'JetBrains Mono',monospace;font-size:0.7vw;color:#334155;min-width:3vw;text-align:center}
+
+.bg{position:absolute;inset:0;pointer-events:none}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(34,197,94,0.03) 0.06vw,transparent 0.06vw),linear-gradient(90deg,rgba(34,197,94,0.03) 0.06vw,transparent 0.06vw);background-size:5vw 5vw}
+.top-bar{position:absolute;top:0;left:0;right:0;height:0.18vw;background:linear-gradient(90deg,#22C55E,#4ADE80 40%,#6366F1 70%,#8B5CF6);z-index:50}
+.glow-l{position:absolute;width:55vw;height:100%;background:radial-gradient(ellipse at left center,rgba(34,197,94,0.08) 0%,transparent 60%)}
+.glow-r{position:absolute;width:30vw;height:60%;bottom:-10%;right:-5%;background:radial-gradient(circle,rgba(99,102,241,0.08) 0%,transparent 65%)}
+.glow-c{position:absolute;width:50vw;height:80vh;top:10%;left:25%;background:radial-gradient(ellipse,rgba(34,197,94,0.07) 0%,transparent 65%)}
+.glow-i{position:absolute;width:48vw;height:75vh;top:8%;right:-8%;background:radial-gradient(ellipse,rgba(99,102,241,0.08) 0%,transparent 65%)}
+
+.page-id{position:absolute;top:1.8vw;left:3vw;font-family:'JetBrains Mono',monospace;font-size:0.72vw;color:#1E3A2A;z-index:20}
+.page-id span{color:#22C55E}
+.tag{font-family:'JetBrains Mono',monospace;font-size:0.72vw;letter-spacing:0;color:#22C55E;margin-bottom:0.8vw}
+.h-main{font-size:3.35vw;font-weight:900;letter-spacing:0;line-height:1.05;color:#F8FAFC;margin-bottom:0.6vw}
+.h-main em{font-style:normal;background:linear-gradient(120deg,#22C55E,#4ADE80);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.desc{font-size:0.92vw;color:#64748B;line-height:1.7;margin-bottom:1.5vw;text-wrap:pretty}
+.muted{color:#64748B}
+.file{font-family:'JetBrains Mono',monospace;color:#FB923C}
+
+.chip{display:inline-flex;align-items:center;gap:0.6vw;font-family:'JetBrains Mono',monospace;font-size:0.82vw;letter-spacing:0;color:#22C55E;margin-bottom:1.4vw}
+.chip-dot{width:0.5vw;height:0.5vw;background:#22C55E;border-radius:50%;box-shadow:0 0 0.36vw #22C55E;animation:blink 1.8s ease-in-out infinite}
+@keyframes blink{0%,100%{opacity:1;box-shadow:0 0 0.36vw #22C55E}50%{opacity:0.3;box-shadow:none}}
+
+.badge-g,.badge-i,.badge-o,.badge-dim{font-family:'JetBrains Mono',monospace;font-size:0.62vw;font-weight:700;padding:0.2vw 0.5vw;border-radius:0.3vw;letter-spacing:0;display:inline-block}
+.badge-g{background:rgba(34,197,94,0.1);color:#22C55E;border:0.06vw solid rgba(34,197,94,0.2)}
+.badge-i{background:rgba(99,102,241,0.12);color:#818CF8;border:0.06vw solid rgba(99,102,241,0.25)}
+.badge-o{background:rgba(251,146,60,0.1);color:#FB923C;border:0.06vw solid rgba(251,146,60,0.25)}
+.badge-dim{background:rgba(255,255,255,0.04);color:#475569;border:0.06vw solid rgba(255,255,255,0.06)}
+
+.two-col{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:1fr 1fr;padding:4vw 4vw 3vw;gap:3vw}
+.two-col.wide-r{grid-template-columns:0.88fr 1.12fr}
+.two-col.wide-l{grid-template-columns:1.12fr 0.88fr}
+.col{display:flex;flex-direction:column;justify-content:center}
+.col.gap{gap:0.8vw}
+
+.info-row{display:flex;align-items:flex-start;gap:1vw;padding:0.8vw 1vw;border:0.06vw solid rgba(255,255,255,0.05);border-radius:0.5vw;background:rgba(255,255,255,0.015);margin-bottom:0.5vw}
+.info-row.hi{border-color:rgba(34,197,94,0.25);background:rgba(34,197,94,0.04)}
+.info-row.hi2{border-color:rgba(99,102,241,0.25);background:rgba(99,102,241,0.04)}
+.info-row.hi3{border-color:rgba(251,146,60,0.2);background:rgba(251,146,60,0.03)}
+.info-icon{width:2vw;height:2vw;border-radius:0.4vw;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:0.65vw;font-weight:700;border:0.06vw solid rgba(255,255,255,0.08);color:#475569;background:rgba(255,255,255,0.04)}
+.info-row.hi .info-icon{background:rgba(34,197,94,0.12);color:#22C55E;border-color:rgba(34,197,94,0.3);box-shadow:0 0 0.8vw rgba(34,197,94,0.12)}
+.info-row.hi2 .info-icon{background:rgba(99,102,241,0.12);color:#818CF8;border-color:rgba(99,102,241,0.3)}
+.info-row.hi3 .info-icon{background:rgba(251,146,60,0.1);color:#FB923C;border-color:rgba(251,146,60,0.25)}
+.info-name{font-size:0.9vw;font-weight:700;color:#94A3B8;margin-bottom:0.15vw}
+.info-row.hi .info-name,.info-row.hi2 .info-name,.info-row.hi3 .info-name{color:#E2E8F0}
+.info-sub{font-family:'JetBrains Mono',monospace;font-size:0.68vw;color:#1E3A2A;line-height:1.55}
+.info-row.hi .info-sub{color:#1E5C2A}
+.info-row.hi2 .info-sub{color:#3730A3}
+.info-row.hi3 .info-sub{color:#7C3A11}
+
+.code-card{background:#020810;border:0.06vw solid rgba(255,255,255,0.06);border-radius:0.7vw;overflow:hidden}
+.code-card.green{border-color:rgba(34,197,94,0.2)}
+.code-card.ind{border-color:rgba(99,102,241,0.22)}
+.c-head{padding:0.6vw 1vw;background:rgba(255,255,255,0.02);border-bottom:0.06vw solid rgba(255,255,255,0.04);display:flex;align-items:center;justify-content:space-between}
+.c-label{font-family:'JetBrains Mono',monospace;font-size:0.65vw;color:#334155}
+.c-label.g{color:#22C55E}
+.c-label.i{color:#818CF8}
+.dots{display:flex;gap:0.4vw}
+.dot{width:0.65vw;height:0.65vw;border-radius:50%}
+.dot-r{background:#FF5F57}.dot-y{background:#FEBC2E}.dot-g{background:#28C840}
+.c-body{padding:0.9vw 1.3vw;font-family:'JetBrains Mono',monospace;font-size:0.8vw;line-height:1.78}
+.ln{color:#1E3A2A;margin-right:0.8vw;font-size:0.7vw;user-select:none}
+.kw{color:#6366F1}.fn{color:#22C55E}.st{color:#FB923C}.cm{color:#1E3A2A;font-style:italic}.va{color:#E2E8F0}.prop{color:#93C5FD}.num{color:#FBBF24}
+.hl{background:rgba(34,197,94,0.06);border-left:0.12vw solid #22C55E;display:block;padding-left:0.4vw;margin-left:-0.4vw;border-radius:0 0.18vw 0.18vw 0}
+
+.flow-col{display:flex;flex-direction:column}
+.frow{display:flex;align-items:stretch;gap:0.8vw}
+.frow-left{display:flex;flex-direction:column;align-items:center;width:2.2vw;flex-shrink:0}
+.frow-icon{width:2.2vw;height:2.2vw;border-radius:0.4vw;display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:0.65vw;font-weight:700;flex-shrink:0}
+.frow-line{flex:1;width:0.06vw;margin:0.2vw 0}
+.fi-g{background:rgba(34,197,94,0.12);color:#22C55E;border:0.06vw solid rgba(34,197,94,0.25)}
+.fi-i{background:rgba(99,102,241,0.12);color:#818CF8;border:0.06vw solid rgba(99,102,241,0.25)}
+.fi-o{background:rgba(251,146,60,0.1);color:#FB923C;border:0.06vw solid rgba(251,146,60,0.2)}
+.fi-dim{background:rgba(255,255,255,0.04);color:#475569;border:0.06vw solid rgba(255,255,255,0.08)}
+.fl-g{background:rgba(34,197,94,0.2)}
+.fl-i{background:rgba(99,102,241,0.2)}
+.fl-dim{background:rgba(255,255,255,0.06)}
+.frow-body{flex:1;padding:0.6vw 0;display:flex;flex-direction:column;justify-content:center}
+.frow-name{font-size:0.88vw;font-weight:700;color:#E2E8F0;margin-bottom:0.15vw}
+.frow-name.dim{color:#64748B}
+.frow-sub{font-family:'JetBrains Mono',monospace;font-size:0.68vw;color:#22613A;line-height:1.55}
+.frow-sub.dim{color:#1A2E1E}
+
+.insight{display:flex;align-items:flex-start;gap:0.8vw;padding:0.9vw 1.1vw;background:rgba(34,197,94,0.04);border:0.06vw solid rgba(34,197,94,0.18);border-radius:0.5vw;border-left:0.18vw solid #22C55E;margin-top:0.8vw}
+.insight-icon{font-family:'JetBrains Mono',monospace;font-size:0.65vw;font-weight:700;color:#22C55E;flex-shrink:0;margin-top:0.1vw}
+.insight-text{font-size:0.8vw;color:#4B6741;line-height:1.6}
+.insight-text strong{color:#22C55E;font-family:'JetBrains Mono',monospace}
+
+.g-table{width:100%;border-collapse:collapse;font-size:0.82vw}
+.g-table th{text-align:left;padding:0.7vw 1vw;font-family:'JetBrains Mono',monospace;font-size:0.62vw;letter-spacing:0;color:#22C55E;border-bottom:0.06vw solid rgba(34,197,94,0.15);text-transform:uppercase}
+.g-table td{padding:0.85vw 1vw;border-bottom:0.06vw solid rgba(255,255,255,0.04);vertical-align:middle;color:#94A3B8}
+.g-table tr:hover td{background:rgba(34,197,94,0.03)}
+
+.mod-grid{display:grid;grid-template-columns:1fr 1fr;gap:1vw;width:100%}
+.mod-card{border-radius:0.6vw;padding:1.1vw 1.3vw;border:0.06vw solid rgba(255,255,255,0.06);background:rgba(255,255,255,0.015)}
+.mod-card.g{border-color:rgba(34,197,94,0.25);background:rgba(34,197,94,0.04)}
+.mod-card.i{border-color:rgba(99,102,241,0.25);background:rgba(99,102,241,0.04)}
+.mod-card.o{border-color:rgba(251,146,60,0.2);background:rgba(251,146,60,0.04)}
+.mod-card.s{border-color:rgba(34,211,238,0.2);background:rgba(34,211,238,0.04)}
+.mod-file{font-family:'JetBrains Mono',monospace;font-size:0.6vw;letter-spacing:0;color:#334155;margin-bottom:0.35vw;text-transform:uppercase}
+.mod-name{font-size:0.95vw;font-weight:700;color:#E2E8F0;margin-bottom:0.55vw}
+.mod-card.g .mod-name{color:#4ADE80}.mod-card.i .mod-name{color:#818CF8}.mod-card.o .mod-name{color:#FB923C}.mod-card.s .mod-name{color:#22D3EE}
+.mod-methods{font-family:'JetBrains Mono',monospace;font-size:0.68vw;color:#334155;line-height:1.9}
+.mod-methods span{color:#22C55E}.mod-card.i .mod-methods span{color:#818CF8}.mod-card.o .mod-methods span{color:#FB923C}.mod-card.s .mod-methods span{color:#22D3EE}
+
+.dec-grid{display:grid;grid-template-columns:1fr 1fr;gap:1vw;width:100%}
+.dec-item{padding:1vw 1.2vw;border-radius:0.5vw;border:0.06vw solid rgba(255,255,255,0.05);background:rgba(255,255,255,0.015)}
+.dec-q{font-family:'JetBrains Mono',monospace;font-size:0.62vw;letter-spacing:0;color:#334155;text-transform:uppercase;margin-bottom:0.4vw}
+.dec-a{font-size:0.9vw;font-weight:700;color:#E2E8F0;margin-bottom:0.3vw}
+.dec-note{font-size:0.72vw;color:#334155;line-height:1.5}
+
+.lane{display:grid;grid-template-columns:1fr 0.38fr 1fr;gap:0.8vw;align-items:center}
+.lane-box{border:0.06vw solid rgba(255,255,255,0.06);background:rgba(255,255,255,0.015);border-radius:0.6vw;padding:1vw}
+.lane-box.g{border-color:rgba(34,197,94,0.25);background:rgba(34,197,94,0.04)}
+.lane-box.i{border-color:rgba(99,102,241,0.25);background:rgba(99,102,241,0.04)}
+.lane-title{font-size:0.95vw;font-weight:800;color:#E2E8F0;margin-bottom:0.45vw}
+.lane-sub{font-family:'JetBrains Mono',monospace;font-size:0.66vw;color:#334155;line-height:1.7}
+.lane-mid{display:flex;justify-content:center;align-items:center;font-family:'JetBrains Mono',monospace;color:#1E3A2A;font-size:0.85vw}
+
+.terminal{background:#020810;border:0.06vw solid rgba(34,197,94,0.18);border-radius:0.7vw;overflow:hidden;box-shadow:0 0 3vw rgba(34,197,94,0.06)}
+.term-bar{display:flex;align-items:center;gap:0.5vw;padding:0.7vw 1vw;background:rgba(255,255,255,0.03);border-bottom:0.06vw solid rgba(255,255,255,0.05)}
+.term-title{margin:0 auto;font-family:'JetBrains Mono',monospace;font-size:0.72vw;color:#334155}
+.term-body{padding:1.1vw 1.3vw;font-family:'JetBrains Mono',monospace;font-size:0.78vw;line-height:1.95;color:#64748B}
+.prompt{color:#22C55E}.out{color:#94A3B8}.warn{color:#FB923C}.dim{color:#334155}
+
+.cover-wrap{position:relative;z-index:10;height:100%;display:grid;grid-template-columns:1fr 26vw}
+.cover-left{display:flex;flex-direction:column;justify-content:center;padding:3.5vw 3vw 3.5vw 5vw;border-right:0.06vw solid rgba(34,197,94,0.08)}
+.cover-title{font-size:5.4vw;font-weight:900;line-height:0.98;letter-spacing:0;color:#F8FAFC;margin-bottom:0.4vw}
+.cover-green{font-size:5.4vw;font-weight:900;line-height:0.98;letter-spacing:0;background:linear-gradient(120deg,#22C55E,#4ADE80 60%,#86EFAC);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;margin-bottom:1.35vw}
+.cover-right{display:flex;flex-direction:column;justify-content:center;padding:3vw 2.5vw}
+.footer{position:absolute;bottom:1.5vw;left:5vw;right:3vw;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:0.7vw;color:#1E3A2A;z-index:20}
+.footer span{color:#166534}
+
+.intro-stage{position:relative;z-index:10;height:100%;padding:3.1vw 3.6vw 3.4vw}
+.story-board{position:relative;width:100%;height:82vh;border:0.06vw solid rgba(34,197,94,0.16);border-radius:0.9vw;background:radial-gradient(circle at 50% 48%,rgba(34,197,94,0.11),transparent 28%),radial-gradient(circle at 84% 25%,rgba(99,102,241,0.1),transparent 25%),radial-gradient(circle at 18% 76%,rgba(251,146,60,0.08),transparent 22%),linear-gradient(180deg,rgba(2,8,16,0.96),rgba(3,12,22,0.86));overflow:hidden;box-shadow:0 2vw 6vw rgba(0,0,0,0.22),inset 0 0 4vw rgba(34,197,94,0.05)}
+.story-board::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(34,197,94,0.035) 0.06vw,transparent 0.06vw),linear-gradient(90deg,rgba(34,197,94,0.025) 0.06vw,transparent 0.06vw);background-size:4.2vw 4.2vw}
+.story-board::after{content:"";position:absolute;left:50%;top:50%;width:42vw;height:42vw;border-radius:50%;transform:translate(-50%,-50%);border:0.06vw dashed rgba(34,197,94,0.12);box-shadow:0 0 4vw rgba(34,197,94,0.04)}
+.scene-scan{position:absolute;inset:-20%;z-index:1;background:linear-gradient(110deg,transparent 0%,transparent 44%,rgba(34,197,94,0.07) 48%,rgba(129,140,248,0.08) 50%,transparent 56%,transparent 100%);animation:sceneScan 5.6s ease-in-out infinite;pointer-events:none}
+.spark{position:absolute;width:0.28vw;height:0.28vw;border-radius:50%;background:#4ADE80;box-shadow:0 0 0.75vw rgba(74,222,128,0.9);opacity:0.32;z-index:3;animation:sparkFloat 6.4s ease-in-out infinite}
+.spark.s1{left:17%;top:18%;animation-delay:-0.2s}.spark.s2{left:32%;top:72%;animation-delay:-1.1s}.spark.s3{left:71%;top:17%;animation-delay:-2.3s}.spark.s4{left:88%;top:62%;animation-delay:-3s}.spark.s5{left:49%;top:19%;animation-delay:-3.8s}.spark.s6{left:12%;top:58%;animation-delay:-4.6s}.spark.s7{left:62%;top:82%;animation-delay:-5.1s}.spark.s8{left:82%;top:39%;animation-delay:-5.7s}
+.scene-title{position:absolute;left:3vw;top:2.1vw;z-index:12;padding:0.45vw 0.7vw;border:0.06vw solid rgba(34,197,94,0.18);border-radius:0.5vw;background:rgba(2,8,16,0.68)}
+.scene-kicker{font-family:'JetBrains Mono',monospace;font-size:0.56vw;color:#315C3C;margin-bottom:0.18vw}
+.scene-heading{font-size:1.05vw;font-weight:900;line-height:1;color:#F8FAFC;letter-spacing:0;white-space:nowrap}
+.scene-heading span{color:#4ADE80}
+.task-card{position:absolute;left:50%;top:2.65vw;transform:translateX(-50%);width:21vw;padding:0.72vw 0.9vw;border:0.06vw solid rgba(34,197,94,0.22);border-radius:0.55vw;background:rgba(2,8,16,0.86);z-index:12;animation:taskGlow 5.6s ease-in-out infinite;overflow:hidden}
+.task-card::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(74,222,128,0.18),transparent);transform:translateX(-120%);animation:cardSweep 5.6s ease-in-out infinite}
+.task-label{font-family:'JetBrains Mono',monospace;font-size:0.58vw;color:#315C3C;margin-bottom:0.22vw}
+.task-text{font-size:0.82vw;font-weight:800;color:#E2E8F0}
+.safe-room{position:absolute;left:50%;top:50%;width:17vw;height:15.5vw;transform:translate(-50%,-50%);border:0.06vw solid rgba(34,197,94,0.32);border-radius:0.85vw;background:rgba(2,8,16,0.78);box-shadow:0 0 3vw rgba(34,197,94,0.11);display:flex;align-items:center;justify-content:center;flex-direction:column;z-index:7}
+.safe-room::before,.safe-room::after{content:"";position:absolute;left:50%;top:50%;width:18vw;height:18vw;border:0.06vw solid rgba(34,197,94,0.18);border-radius:50%;transform:translate(-50%,-50%) scale(0.45);opacity:0;animation:ringPulse 5.6s ease-out infinite;pointer-events:none}
+.safe-room::after{border-color:rgba(129,140,248,0.18);animation-delay:0.45s}
+.safe-room-title{position:absolute;top:0.7vw;font-family:'JetBrains Mono',monospace;font-size:0.62vw;color:#315C3C}
+.boss{position:relative;width:6.6vw;height:7.1vw;animation:bossNod 2.4s ease-in-out infinite}
+.boss-chair{position:absolute;left:1vw;right:1vw;bottom:0;width:4.6vw;height:4.1vw;border-radius:0.55vw 0.55vw 0.4vw 0.4vw;background:linear-gradient(180deg,#1E293B,#0F172A);border:0.06vw solid rgba(255,255,255,0.1)}
+.boss-head{position:absolute;left:2.05vw;top:0.45vw;width:2.45vw;height:2.45vw;border-radius:50%;background:#E2E8F0;box-shadow:inset 0 -0.45vw 0 #94A3B8}
+.boss-glasses{position:absolute;left:2.32vw;top:1.28vw;width:1.9vw;height:0.42vw;border-top:0.14vw solid #020810;border-bottom:0.08vw solid #020810}
+.boss-body{position:absolute;left:1.55vw;top:2.75vw;width:3.55vw;height:3vw;border-radius:0.65vw 0.65vw 0.3vw 0.3vw;background:linear-gradient(180deg,#22C55E,#166534)}
+.boss-label{position:absolute;bottom:-1.15vw;left:50%;transform:translateX(-50%);font-weight:800;font-size:0.78vw;color:#4ADE80;white-space:nowrap}
+.boss.has-photo{width:7.5vw;height:8.1vw}
+.boss.has-photo .boss-chair{display:none}
+.boss-avatar{position:absolute;left:50%;top:0.25vw;width:5.45vw;height:5.45vw;transform:translateX(-50%);border-radius:50%;object-fit:cover;border:0.15vw solid rgba(74,222,128,0.92);box-shadow:0 0 1.4vw rgba(74,222,128,0.42),0 0.55vw 1.5vw rgba(0,0,0,0.38)}
+.boss-avatar-ring{position:absolute;left:50%;top:-0.18vw;width:6.25vw;height:6.25vw;transform:translateX(-50%);border-radius:50%;border:0.06vw dashed rgba(74,222,128,0.42);animation:ringSpin 6.8s linear infinite}
+.boss.has-photo .boss-head,.boss.has-photo .boss-glasses,.boss.has-photo .boss-body{display:none}
+.boss.has-photo .boss-label{bottom:0.25vw;font-size:0.82vw}
+.work-zone{position:absolute;width:17vw;padding:0.9vw 1vw;border:0.06vw solid rgba(255,255,255,0.07);border-radius:0.65vw;background:rgba(255,255,255,0.025);z-index:4;overflow:hidden}
+.work-zone::before{content:"";position:absolute;left:-20%;top:0;width:18%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,0.16),transparent);transform:skewX(-12deg);animation:zoneGlint 5.6s ease-in-out infinite}
+.work-zone.z-a{left:6%;top:25%;border-color:rgba(34,197,94,0.2);background:rgba(34,197,94,0.035)}
+.work-zone.z-b{right:6%;top:25%;border-color:rgba(99,102,241,0.22);background:rgba(99,102,241,0.035)}
+.work-zone.z-c{left:50%;bottom:8.5%;transform:translateX(-50%);border-color:rgba(251,146,60,0.2);background:rgba(251,146,60,0.032)}
+.zone-name{font-size:0.95vw;font-weight:800;color:#E2E8F0;margin-bottom:0.35vw}
+.zone-sub{font-family:'JetBrains Mono',monospace;font-size:0.62vw;color:#315C3C;line-height:1.55}
+.zone-artifact{margin-top:0.55vw;font-family:'JetBrains Mono',monospace;font-size:0.62vw;font-weight:800;color:#FB923C;opacity:0;animation:artifactPop 5.6s ease-in-out infinite}
+.zone-avatar{position:absolute;right:0.8vw;top:0.75vw;width:3.2vw;height:3.2vw;border-radius:50%;object-fit:cover;border:0.1vw solid rgba(255,255,255,0.62);box-shadow:0 0.55vw 1.2vw rgba(0,0,0,0.32),0 0 0.9vw rgba(34,197,94,0.18)}
+.work-zone .zone-name,.work-zone .zone-sub,.work-zone .zone-artifact{position:relative;z-index:2;max-width:11vw}
+.route{position:absolute;border-top:0.08vw dashed rgba(34,197,94,0.26);transform-origin:left center;z-index:2;animation:routePulse 5.6s ease-in-out infinite}
+.route.r-a{left:31%;top:47%;width:22vw;transform:rotate(198deg)}
+.route.r-b{left:52%;top:47%;width:22vw;transform:rotate(-18deg)}
+.route.r-c{left:48%;top:61%;width:14vw;transform:rotate(90deg)}
+.beam{position:absolute;height:0.14vw;border-radius:999vw;transform-origin:left center;z-index:2;opacity:0;background:linear-gradient(90deg,rgba(34,197,94,0),rgba(74,222,128,0.72),rgba(34,197,94,0));filter:drop-shadow(0 0 0.75vw rgba(74,222,128,0.58));animation:beamFire 5.6s ease-in-out infinite}
+.beam.b-a{left:22%;top:39%;width:29vw;transform:rotate(22deg)}
+.beam.b-b{left:50%;top:51%;width:28vw;transform:rotate(-22deg);background:linear-gradient(90deg,rgba(129,140,248,0),rgba(129,140,248,0.72),rgba(129,140,248,0))}
+.beam.b-c{left:50%;top:74%;width:19vh;transform:rotate(-90deg);background:linear-gradient(90deg,rgba(251,146,60,0),rgba(251,146,60,0.72),rgba(251,146,60,0))}
+.info-packet{position:absolute;z-index:9;display:flex;align-items:center;gap:0.38vw;padding:0.34vw 0.56vw;border-radius:999vw;border:0.06vw solid rgba(255,255,255,0.12);background:rgba(2,8,16,0.86);font-family:'JetBrains Mono',monospace;font-size:0.58vw;font-weight:800;box-shadow:0 0 1.1vw rgba(34,197,94,0.18);opacity:0;pointer-events:none}
+.info-packet::before{content:"";width:0.42vw;height:0.42vw;border-radius:50%;background:currentColor;box-shadow:0 0 0.65vw currentColor}
+.info-packet.pa{left:20%;top:39%;color:#4ADE80;animation:packetA 5.6s ease-in-out infinite}
+.info-packet.pb{left:75%;top:39%;color:#818CF8;animation:packetB 5.6s ease-in-out infinite}
+.info-packet.pc{left:50%;top:76%;color:#FB923C;animation:packetC 5.6s ease-in-out infinite}
+.boss-quote{position:absolute;left:50%;top:30%;transform:translateX(-50%);width:25vw;padding:0.85vw 1.05vw;border:0.06vw solid rgba(34,197,94,0.28);border-radius:0.65vw;background:rgba(2,8,16,0.92);box-shadow:0 0 1.8vw rgba(34,197,94,0.14);animation:quotePop 5.6s ease-in-out infinite;z-index:10;text-align:center}
+.boss-quote::before{content:"";position:absolute;left:50%;bottom:-0.5vw;width:0.9vw;height:0.9vw;transform:translateX(-50%) rotate(45deg);background:rgba(2,8,16,0.92);border-right:0.06vw solid rgba(34,197,94,0.28);border-bottom:0.06vw solid rgba(34,197,94,0.28)}
+.quote-kicker{font-family:'JetBrains Mono',monospace;font-size:0.56vw;color:#315C3C;margin-bottom:0.3vw}
+.quote-text{font-size:1.34vw;font-weight:900;color:#F8FAFC;letter-spacing:0}
+.quote-text span{color:#4ADE80}
+.caption-pill{position:absolute;right:3vw;top:2.4vw;font-family:'JetBrains Mono',monospace;font-size:0.62vw;color:#22C55E;background:rgba(34,197,94,0.08);border:0.06vw solid rgba(34,197,94,0.18);border-radius:999vw;padding:0.35vw 0.65vw;z-index:12}
+@keyframes bossNod{0%,100%{transform:translateY(0)}50%{transform:translateY(-0.18vw)}}
+@keyframes ringSpin{to{transform:translateX(-50%) rotate(360deg)}}
+@keyframes taskGlow{0%,100%{box-shadow:0 0 0 rgba(34,197,94,0)}12%,28%{box-shadow:0 0 1.2vw rgba(34,197,94,0.16)}}
+@keyframes sceneScan{0%,18%{transform:translateX(-42%)}42%,100%{transform:translateX(42%)}}
+@keyframes sparkFloat{0%,100%{transform:translateY(0) scale(1);opacity:0.18}50%{transform:translateY(-1.4vw) scale(1.8);opacity:0.58}}
+@keyframes cardSweep{0%,10%{transform:translateX(-120%)}28%,100%{transform:translateX(120%)}}
+@keyframes ringPulse{0%,12%{opacity:0;transform:translate(-50%,-50%) scale(0.35)}24%{opacity:0.62}52%,100%{opacity:0;transform:translate(-50%,-50%) scale(1.9)}}
+@keyframes zoneGlint{0%,36%{left:-25%}52%,100%{left:110%}}
+@keyframes routePulse{0%,12%,100%{opacity:0.32}22%,70%{opacity:1}}
+@keyframes beamFire{0%,14%{opacity:0;clip-path:inset(0 100% 0 0)}23%{opacity:0.85;clip-path:inset(0 0 0 0)}42%,100%{opacity:0;clip-path:inset(0 0 0 100%)}}
+@keyframes artifactPop{0%,36%{opacity:0;transform:translateY(0.35vw)}45%,72%{opacity:1;transform:translateY(0)}88%,100%{opacity:0}}
+@keyframes packetA{0%,39%{opacity:0;transform:translate(0,0) scale(0.72)}46%{opacity:1;transform:translate(0,0) scale(1)}72%{opacity:1;transform:translate(27vw,9.5vh) scale(1)}80%,100%{opacity:0;transform:translate(27vw,9.5vh) scale(0.72)}}
+@keyframes packetB{0%,41%{opacity:0;transform:translate(0,0) scale(0.72)}48%{opacity:1;transform:translate(0,0) scale(1)}74%{opacity:1;transform:translate(-25vw,9.5vh) scale(1)}82%,100%{opacity:0;transform:translate(-25vw,9.5vh) scale(0.72)}}
+@keyframes packetC{0%,43%{opacity:0;transform:translate(-50%,0) scale(0.72)}50%{opacity:1;transform:translate(-50%,0) scale(1)}76%{opacity:1;transform:translate(-50%,-25vh) scale(1)}84%,100%{opacity:0;transform:translate(-50%,-25vh) scale(0.72)}}
+@keyframes quotePop{0%,58%{opacity:0;transform:translateX(-50%) translateY(0.7vw) scale(0.94)}66%{opacity:1;transform:translateX(-50%) translateY(0) scale(1.04)}72%,100%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}}
+
+@media (orientation: portrait){
+  .two-col,.two-col.wide-r,.two-col.wide-l,.cover-wrap{grid-template-columns:1fr}
+  .intro-stage{padding:6vw 5vw}
+  .story-board{height:72vh}
+  .scene-heading{font-size:2.8vw}
+  .work-zone{width:30vw}
+  .safe-room{width:28vw;height:24vw}
+  .boss-quote{width:44vw}
+  .cover-right{display:none}
+  .h-main{font-size:7vw}
+  .desc,.info-name,.frow-name{font-size:2.4vw}
+  .info-sub,.frow-sub,.c-body,.term-body{font-size:1.9vw}
+  .nav-btn{width:6vw;height:6vw;font-size:2.2vw}
+  .nav-dot{width:1.4vw;height:1.4vw}
+  .nav-dot.on{width:4vw}
+  .nav-count{font-size:1.8vw;min-width:8vw}
+}
+</style>
+</head>
+<body>
+<div class="deck">
+
+<div class="slide active" id="s_intro">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-i"></div></div>
+  <div class="intro-stage">
+    <div class="story-board">
+      <div class="scene-scan"></div>
+      <div class="spark s1"></div><div class="spark s2"></div><div class="spark s3"></div><div class="spark s4"></div>
+      <div class="spark s5"></div><div class="spark s6"></div><div class="spark s7"></div><div class="spark s8"></div>
+      <div class="scene-title">
+        <div class="scene-kicker">OPENING STORY</div>
+        <div class="scene-heading">大哥不下场，<span>马仔带战利品回来</span></div>
+      </div>
+      <div class="task-card">
+        <div class="task-label">任务进来</div>
+        <div class="task-text">压场摆平 · 联络协调 · 暗线处理</div>
+      </div>
+      <div class="caption-pill">人不动 → 各管一摊 → 结果回传</div>
+      <div class="route r-a"></div>
+      <div class="route r-b"></div>
+      <div class="route r-c"></div>
+      <div class="beam b-a"></div>
+      <div class="beam b-b"></div>
+      <div class="beam b-c"></div>
+      <div class="info-packet pa">摆平</div>
+      <div class="info-packet pb">协调</div>
+      <div class="info-packet pc">暗线</div>
+      <div class="work-zone z-a">
+        <img class="zone-avatar" src="assets/kuangbiao/tanglong_avatar.jpg" alt="唐小龙头像">
+        <div class="zone-name">唐小龙 · 压场</div>
+        <div class="zone-sub">旧厂街地头蛇出身, 后来成高启强手里的一把刀</div>
+        <div class="zone-artifact">棘手事摆平</div>
+      </div>
+      <div class="work-zone z-b">
+        <img class="zone-avatar" src="assets/kuangbiao/tanghu_avatar.jpg" alt="唐小虎头像">
+        <div class="zone-name">唐小虎 · 联络</div>
+        <div class="zone-sub">贴身跑腿、传话协调, 后期做到强盛集团二把手</div>
+        <div class="zone-artifact">关系线回话</div>
+      </div>
+      <div class="work-zone z-c">
+        <img class="zone-avatar" src="assets/kuangbiao/laomo_avatar.jpg" alt="老默头像">
+        <div class="zone-name">老默 · 暗线</div>
+        <div class="zone-sub">鱼摊作外壳, 专走不进台面的高风险脏活</div>
+        <div class="zone-artifact">暗线结果</div>
+      </div>
+      <div class="safe-room">
+        <div class="safe-room-title">主线房间</div>
+        <div class="boss has-photo">
+          <div class="boss-avatar-ring"></div>
+          <img class="boss-avatar" src="assets/kuangbiao/gao_avatar.jpg" alt="高启强">
+          <div class="boss-label">大哥</div>
+        </div>
+      </div>
+      <div class="boss-quote">
+        <div class="quote-kicker">消息汇总完毕</div>
+        <div class="quote-text">风浪越大，<span>鱼越贵</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><div>先用一个故事理解子代理, 下一页进入工程实现</div><div><span>9 SLIDES</span></div></div>
+</div>
+
+<div class="slide" id="s0">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-r"></div></div>
+  <div class="cover-wrap">
+    <div class="cover-left">
+      <div class="chip"><div class="chip-dot"></div>BUILD AGENT · EP 05 · STEP08 SUBAGENTS</div>
+      <div class="cover-title">Agent</div>
+      <div class="cover-green">子代理实现</div>
+      <div class="desc" style="max-width:39vw;margin-bottom:1vw">这一期直接拆 <span class="file">step08_subagent.py</span>：主 Agent 什么时候派人、子代理怎么启动、工具权限怎么收紧、多个 dispatch 如何并发，以及主 history 为什么只保留一段回禀。</div>
+      <div class="code-card green" style="margin-bottom:1vw;max-width:39vw">
+        <div class="c-head"><div class="dots"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div></div><div class="c-label g">step08_subagent.py · run_subagent()</div></div>
+        <div class="c-body">
+          <div><span class="ln">01</span><span class="va">agent_type </span><span class="kw">= </span><span class="fn">resolve_subagent_type</span><span class="va">(agent_type)</span></div>
+          <div><span class="ln">02</span><span class="va">spec </span><span class="kw">= </span><span class="va">SUBAGENT_SPECS[agent_type]</span></div>
+          <div><span class="ln">03</span><span class="va">tools </span><span class="kw">= </span><span class="va">[_TOOL_SCHEMAS[t] </span><span class="kw">for </span><span class="va">t </span><span class="kw">in </span><span class="va">spec[</span><span class="st">"tools"</span><span class="va">]]</span></div>
+          <div><span class="ln">04</span><span class="va">messages </span><span class="kw">= </span><span class="va">[{</span><span class="st">"role"</span><span class="va">:</span><span class="st">"user"</span><span class="va">, </span><span class="st">"content"</span><span class="va">:task}]</span></div>
+          <div class="hl"><span class="ln">05</span><span class="kw">for </span><span class="va">turn </span><span class="kw">in </span><span class="fn">range</span><span class="va">(turns): llm + tool loop</span></div>
+          <div class="hl"><span class="ln">06</span><span class="kw">return </span><span class="va">final_summary</span></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:0.5vw;flex-wrap:wrap">
+        <span class="badge-g">dispatch_subagent</span>
+        <span class="badge-i">Message Loop</span>
+        <span class="badge-o">Tool Whitelist</span>
+        <span class="badge-dim">Parallel Dispatch</span>
+      </div>
+    </div>
+    <div class="cover-right">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:0.65vw;letter-spacing:0;color:#1E3A2A;margin-bottom:1.2vw">// OVERVIEW</div>
+      <div class="info-row hi"><div class="info-icon">01</div><div><div class="info-name">Dispatch Tool</div><div class="info-sub">主 Agent 通过 dispatch_subagent 派差</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">02</div><div><div class="info-name">Fresh Messages</div><div class="info-sub">子代理从干净 messages 开始</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">03</div><div><div class="info-name">Role Specs</div><div class="info-sub">五种宫廷职位 + 工具白名单</div></div></div>
+      <div class="info-row hi"><div class="info-icon">04</div><div><div class="info-name">Parallel Branch</div><div class="info-sub">多个 dispatch_blocks 才进线程池</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">05</div><div><div class="info-name">Result Compression</div><div class="info-sub">主 history 只接最终回禀</div></div></div>
+    </div>
+  </div>
+  <div class="footer"><div>build-agent-example/code/step08_subagent.py</div><div><span>9 SLIDES</span></div></div>
+</div>
+
+<div class="slide" id="s2">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-r"></div></div>
+  <div class="page-id">// problem &nbsp;·&nbsp; <span>为什么需要子代理</span></div>
+  <div class="two-col wide-r">
+    <div class="col">
+      <div class="tag">WHY 02 · MAIN AGENT BLOATS</div>
+      <div class="h-main">计划清楚了<br><em>但脏活还在主对话</em></div>
+      <div class="desc"><span class="file">update_todos</span> 让计划可见、可校验，但执行细节仍可能污染主 history：网页正文、命令大表、报错栈都会被下一轮模型继续携带。</div>
+      <div class="info-row hi3"><div class="info-icon">↗</div><div><div class="info-name">网页正文塞进 history</div><div class="info-sub">一次 web_fetch 可能返回数千字符</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">↗</div><div><div class="info-name">探索过程价值低</div><div class="info-sub">中间命令和试错日志通常不该长期保留</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">↗</div><div><div class="info-name">压缩窗口提前触发</div><div class="info-sub">主 history 越脏, compactor 越早被迫上场</div></div></div>
+    </div>
+    <div class="col">
+      <div class="terminal">
+        <div class="term-bar"><div class="dots"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div></div><div class="term-title">context_pollution.log</div></div>
+        <div class="term-body">
+          <div><span class="dim">// 没有子代理时: 所有细节都进主 history</span></div>
+          <div><span class="prompt">main:</span> update_todos <span class="out">计划</span></div>
+          <div><span class="prompt">main:</span> web_fetch <span class="warn">网页正文 8000 字</span></div>
+          <div><span class="prompt">main:</span> run_command <span class="warn">命令输出几百行</span></div>
+          <div><span class="prompt">main:</span> grep <span class="warn">大范围匹配结果</span></div>
+          <div><span class="dim">────────────────────────────────────</span></div>
+          <div><span class="warn">问题:</span> 最终回答只需要结论, 不需要所有原始轨迹</div>
+        </div>
+      </div>
+      <div class="insight"><div class="insight-icon">IDEA</div><div class="insight-text">子代理把“脏活”放到临时上下文，主线只保留<strong>一段回禀</strong>：信息密度高，token 成本低。</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s3">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-r"></div></div>
+  <div class="page-id">// definition &nbsp;·&nbsp; <span>子代理的价值与地位</span></div>
+  <div class="two-col">
+    <div class="col">
+      <div class="tag">DEFINE 03 · ROLE &amp; POSITION</div>
+      <div class="h-main">子代理是工具箱里<br><em>"上下文隔离"这个原语</em></div>
+      <div class="desc">在 <span class="file">step08_subagent.py</span> 里，子代理以 <span class="file">dispatch_subagent</span> 工具出现。它不是平级协作者，而是主 Agent 调用的特殊工具：内部临时跑一套独立 message loop。</div>
+      <div class="info-row hi"><div class="info-icon">是</div><div><div class="info-name">主 Agent 的一个工具</div><div class="info-sub">主帧里以 tool_use 调用, 主 history 只多一条 tool_result</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">是</div><div><div class="info-name">一段临时 message loop</div><div class="info-sub">独立 history、独立 system、独立白名单, 跑完即焚</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">非</div><div><div class="info-name">不是平级协作者</div><div class="info-sub">主→子单向调度, 子不能再派子, 也不能改主 todo / 主 history</div></div></div>
+    </div>
+    <div class="col">
+      <table class="g-table">
+        <thead><tr><th>关注点</th><th>主 Agent</th><th>子代理</th></tr></thead>
+        <tbody>
+          <tr><td>身份</td><td>调度者 · 决策者</td><td>执行者 · 搜集者</td></tr>
+          <tr><td>对谁负责</td><td>对用户的下一句回答</td><td>对一段 task 描述</td></tr>
+          <tr><td>生命周期</td><td>跨多轮对话</td><td>一次调用即结束</td></tr>
+          <tr><td>权限边界</td><td>全工具 + dispatch + todo</td><td>子集白名单, 无 dispatch · 无 todo</td></tr>
+          <tr><td>history</td><td>持久 · 用户多轮对话</td><td>临时, 不入主 history</td></tr>
+          <tr><td>失败影响面</td><td>主对话中断</td><td>仅一条 tool_result 回传 Error</td></tr>
+          <tr><td>主线增量</td><td>—</td><td>1 条 tool_result (一段中文汇报)</td></tr>
+        </tbody>
+      </table>
+      <div class="insight"><div class="insight-icon">CMP</div><div class="insight-text">抓网页、读文件、跑命令都可以在子 history 里完成；主 history 只得到<strong>最终摘要</strong>。这就是上下文隔离的收益。</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s5">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-i"></div></div>
+  <div class="page-id">// identity &nbsp;·&nbsp; <span>预设多种身份</span></div>
+  <div class="two-col">
+    <div class="col">
+      <div class="tag">IDENTITY 04 · PRESET ROLES</div>
+      <div class="h-main">一个 dispatcher<br><em>五种宫廷职位</em></div>
+      <div class="desc">这页不是只看人设。真正的工程点是：<span class="file">SUBAGENT_SPECS</span> 同时绑定职位 prompt、工具白名单和最大回合数；模型只能从 schema 枚举里选择身份。</div>
+      <div class="info-row hi"><div class="info-icon">文</div><div><div class="info-name">system_prompt</div><div class="info-sub">build_subagent_prompt(title, duty, boundary)</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">权</div><div><div class="info-name">tools 白名单</div><div class="info-sub">tools = [_TOOL_SCHEMAS[t] for t in spec["tools"]]</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">限</div><div><div class="info-name">max_turns 防跑飞</div><div class="info-sub">短任务 8 轮, 写文件营造类最多 20 轮</div></div></div>
+    </div>
+    <div class="col">
+      <table class="g-table">
+        <thead><tr><th>agent_type</th><th>职位</th><th>权限</th></tr></thead>
+        <tbody>
+          <tr><td><span class="file">xiaohuangmen</span></td><td>通传小黄门</td><td>轻量只读: run/read/glob/grep</td></tr>
+          <tr><td><span class="file">sili_suitang</span></td><td>司礼监随堂</td><td>只读文书: skill/read/search</td></tr>
+          <tr><td><span class="file">dongchang_tanshi</span></td><td>东厂探事</td><td>只读查访: web/read/search</td></tr>
+          <tr><td><span class="file">shangbao_dianbu</span></td><td>尚宝监典簿</td><td>只读核验: run/read/search</td></tr>
+          <tr><td><span class="file">neiguan_yingzao</span></td><td>内官监营造</td><td>可读写执行: write/edit/run</td></tr>
+        </tbody>
+      </table>
+      <div class="insight"><div class="insight-icon">SAFE</div><div class="insight-text">子代理白名单<strong>不包含 dispatch_subagent</strong>，防递归；也<strong>不包含 update_todos</strong>，防止私改主计划。</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s6">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-c"></div></div>
+  <div class="page-id">// lifecycle &nbsp;·&nbsp; <span>一次派遣的完整流程</span></div>
+  <div class="two-col wide-l">
+    <div class="col">
+      <div class="tag">FLOW 05 · END TO END</div>
+      <div class="h-main">从用户一句话<br><em>到子代理回禀</em></div>
+      <div class="desc">理解子代理最好的方式，是跟着一条调用链走：主模型发 dispatch，主循环调用 <span class="file">run_subagent</span>，子代理自己循环用工具，最后结果压缩回主线。</div>
+      <div class="flow-col">
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-g">1</div><div class="frow-line fl-g"></div></div><div class="frow-body"><div class="frow-name">User 给主 Agent 下旨</div><div class="frow-sub">“派东厂探事去抓两个网页并总结差异”</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-g">2</div><div class="frow-line fl-g"></div></div><div class="frow-body"><div class="frow-name">主模型 emits dispatch_subagent</div><div class="frow-sub">agent_type + task + purpose</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-i">3</div><div class="frow-line fl-i"></div></div><div class="frow-body"><div class="frow-name">主循环调用 run_subagent</div><div class="frow-sub">临时 messages = [{role:user, content:task}]</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-o">4</div><div class="frow-line fl-dim"></div></div><div class="frow-body"><div class="frow-name">子 message loop 内部调用工具</div><div class="frow-sub">web_fetch / grep / read_file 输出留在子上下文</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-g">5</div></div><div class="frow-body"><div class="frow-name">final summary 回填主 history</div><div class="frow-sub">主线只多一条 tool_result</div></div></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="terminal">
+        <div class="term-bar"><div class="dots"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div></div><div class="term-title">runtime.trace</div></div>
+        <div class="term-body">
+          <div><span class="prompt">[派遣小太监 #1 · dongchang_tanshi]</span> 抓网页差异</div>
+          <div><span class="dim">  ┌── subagent context start ──</span></div>
+          <div><span class="out">  [网页获取]: https://example.com</span></div>
+          <div><span class="out">  [网页获取]: https://example.org</span></div>
+          <div><span class="dim">  └── subagent context end (history 5 条)</span></div>
+          <div><span class="warn">[小太监回禀]:</span> 两站结构相同, 域名与说明不同...</div>
+          <div><span class="prompt">[主上下文压缩]:</span> 只追加 42 字</div>
+        </div>
+      </div>
+      <div class="insight"><div class="insight-icon">OBS</div><div class="insight-text">日志里的子 history 条数会增长，但主 history 只接住最后一段摘要。这是“上下文隔离”可观测的证据。</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s7">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-c"></div></div>
+  <div class="page-id">// source &nbsp;·&nbsp; <span>主循环如何分流 tool_use</span></div>
+  <div class="two-col wide-l">
+    <div class="col">
+      <div class="tag">SOURCE 06 · DISPATCH SPLIT</div>
+      <div class="h-main">不是所有工具<br><em>都走同一条路</em></div>
+      <div class="desc">主循环拿到模型返回的 <span class="file">tool_use</span> 后，先把普通工具和 <span class="file">dispatch_subagent</span> 拆开。普通工具顺序执行，子代理工具根据数量决定串行还是并发。</div>
+      <div class="info-row hi"><div class="info-icon">1</div><div><div class="info-name">tool_blocks</div><div class="info-sub">本轮 assistant 返回的所有 tool_use</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">2</div><div><div class="info-name">other_blocks</div><div class="info-sub">run_command / web_fetch / load_skill / update_todos</div></div></div>
+      <div class="info-row hi3"><div class="info-icon">3</div><div><div class="info-name">dispatch_blocks</div><div class="info-sub">真正需要启动子 message loop 的任务</div></div></div>
+      <div class="insight"><div class="insight-icon">KEY</div><div class="insight-text">这页要让观众看懂：子代理不是魔法，它只是主循环里对 <strong>dispatch_subagent</strong> 这类工具的特殊执行分支。</div></div>
+    </div>
+    <div class="col">
+      <div class="code-card ind">
+        <div class="c-head"><div class="dots"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div></div><div class="c-label i">step08_subagent.py · main loop</div></div>
+        <div class="c-body">
+          <div><span class="ln">01</span><span class="va">tool_blocks </span><span class="kw">= </span><span class="va">[b </span><span class="kw">for </span><span class="va">b </span><span class="kw">in </span><span class="va">message.content </span><span class="kw">if </span><span class="va">b.type == </span><span class="st">"tool_use"</span><span class="va">]</span></div>
+          <div><span class="ln">02</span><span class="va">dispatch_blocks </span><span class="kw">= </span><span class="va">[b </span><span class="kw">for </span><span class="va">b </span><span class="kw">in </span><span class="va">tool_blocks </span><span class="kw">if </span><span class="va">b.name == </span><span class="st">"dispatch_subagent"</span><span class="va">]</span></div>
+          <div><span class="ln">03</span><span class="va">other_blocks </span><span class="kw">= </span><span class="va">[b </span><span class="kw">for </span><span class="va">b </span><span class="kw">in </span><span class="va">tool_blocks </span><span class="kw">if </span><span class="va">b.name != </span><span class="st">"dispatch_subagent"</span><span class="va">]</span></div>
+          <div class="hl"><span class="ln">04</span><span class="kw">for </span><span class="va">block </span><span class="kw">in </span><span class="va">other_blocks: execute_basic_tool(...)</span></div>
+          <div class="hl"><span class="ln">05</span><span class="kw">if </span><span class="fn">len</span><span class="va">(dispatch_blocks) &gt; 1: ThreadPoolExecutor(...)</span></div>
+          <div><span class="ln">06</span><span class="kw">else</span><span class="va">: run_subagent(...)  </span><span class="dim">// 单个就直接跑</span></div>
+          <div><span class="ln">07</span><span class="kw">return </span><span class="va">tool_results in original order</span></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:0.5vw;margin-top:0.8vw;flex-wrap:wrap">
+        <span class="badge-g">先分流</span>
+        <span class="badge-i">再执行</span>
+        <span class="badge-o">按原顺序回填</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s8">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-i"></div></div>
+  <div class="page-id">// demo &nbsp;·&nbsp; <span>如何稳定演示并发</span></div>
+  <div class="two-col wide-r">
+    <div class="col">
+      <div class="tag">DEMO 07 · MODEL ROUTING</div>
+      <div class="h-main">并发能力在代码里<br><em>触发权在模型手里</em></div>
+      <div class="desc">你之前那次“统计 step01/02/03 行数”很典型：同一个需求，模型可能选择一条 <span class="file">wc -l</span> 顺序办完，也可能选择三个 <span class="file">dispatch_subagent</span> 并发派发。</div>
+      <div class="info-row hi3"><div class="info-icon">弱</div><div><div class="info-name">不明确说派遣</div><div class="info-sub">模型倾向: update_todos → run_command 一次统计三文件</div></div></div>
+      <div class="info-row hi"><div class="info-icon">强</div><div><div class="info-name">明确拆成独立差事</div><div class="info-sub">模型更可能: 同一轮发出 3 个 dispatch_subagent</div></div></div>
+      <div class="info-row hi2"><div class="info-icon">稳</div><div><div class="info-name">演示时加一句</div><div class="info-sub">“同时派三个小太监，分别统计，再汇总”</div></div></div>
+      <div class="insight"><div class="insight-icon">POINT</div><div class="insight-text">这不是 bug，而是路由策略：模型会在“直接工具更便宜”和“派子代理更隔离”之间做选择。</div></div>
+    </div>
+    <div class="col">
+      <div class="terminal">
+        <div class="term-bar"><div class="dots"><div class="dot dot-r"></div><div class="dot dot-y"></div><div class="dot dot-g"></div></div><div class="term-title">prompt_compare.log</div></div>
+        <div class="term-body">
+          <div><span class="dim">// 容易被直接工具办掉</span></div>
+          <div><span class="prompt">你:</span> 分别统计 step01、step02、step03 的代码行数</div>
+          <div><span class="out">agent:</span> wc -l step01.py step02.py step03.py</div>
+          <div><span class="warn">结果:</span> 没有并发, 因为一条命令更经济</div>
+          <div>&nbsp;</div>
+          <div><span class="dim">// 稳定演示子代理并发</span></div>
+          <div><span class="prompt">你:</span> 同时派三个小太监分别统计三个文件</div>
+          <div><span class="out">tool_use:</span> dispatch_subagent(step01)</div>
+          <div><span class="out">tool_use:</span> dispatch_subagent(step02)</div>
+          <div><span class="out">tool_use:</span> dispatch_subagent(step03)</div>
+          <div><span class="warn">代码分支:</span> len(dispatch_blocks) &gt; 1 → ThreadPoolExecutor</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="slide" id="s9">
+  <div class="bg"><div class="grid"></div><div class="top-bar"></div><div class="glow-l"></div><div class="glow-r"></div></div>
+  <div class="page-id">// summary &nbsp;·&nbsp; <span>完整心智模型</span></div>
+  <div class="two-col wide-l">
+    <div class="col">
+      <div class="tag">SUMMARY 09 · MENTAL MODEL</div>
+      <div class="h-main">一句话理解<br><em>工程化子代理</em></div>
+      <div class="desc">它是一个特殊工具：输入是差事和身份，内部临时启动一个受限 message loop，输出是一段高密度回禀。主 Agent 继续负责计划、调度和最终回答。</div>
+      <div style="display:flex;gap:0.5vw;flex-wrap:wrap">
+        <span class="badge-g">独立 history</span>
+        <span class="badge-i">工具白名单</span>
+        <span class="badge-o">并发派遣</span>
+        <span class="badge-dim">摘要回填</span>
+      </div>
+    </div>
+    <div class="col">
+      <div class="flow-col">
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-dim">s07</div><div class="frow-line fl-dim"></div></div><div class="frow-body"><div class="frow-name dim">Plan</div><div class="frow-sub dim">主 Agent 知道要做什么</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-g">s08</div><div class="frow-line fl-g"></div></div><div class="frow-body"><div class="frow-name">Dispatch</div><div class="frow-sub">把细节交给独立上下文执行</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-i">s08</div><div class="frow-line fl-i"></div></div><div class="frow-body"><div class="frow-name">Whitelist</div><div class="frow-sub">角色 prompt + 工具白名单 + max_turns</div></div></div>
+        <div class="frow"><div class="frow-left"><div class="frow-icon fi-o">s08</div></div><div class="frow-body"><div class="frow-name">Parallel</div><div class="frow-sub">同一轮多个 dispatch_blocks 才进入线程池</div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+
+<div class="nav">
+  <div class="nav-btn" id="prev">&#8592;</div>
+  <div class="nav-dots" id="dots"></div>
+  <div class="nav-count" id="count">1 / 9</div>
+  <div class="nav-btn" id="next">&#8594;</div>
+</div>
+
+<script>
+const slides = document.querySelectorAll('.slide');
+const dotsEl = document.getElementById('dots');
+const countEl = document.getElementById('count');
+let cur = 0;
+
+slides.forEach((_, i) => {
+  const d = document.createElement('div');
+  d.className = 'nav-dot' + (i === 0 ? ' on' : '');
+  d.onclick = () => go(i);
+  dotsEl.appendChild(d);
+});
+
+function go(n) {
+  slides[cur].classList.remove('active');
+  dotsEl.children[cur].classList.remove('on');
+  cur = (n + slides.length) % slides.length;
+  slides[cur].classList.add('active');
+  dotsEl.children[cur].classList.add('on');
+  countEl.textContent = `${cur + 1} / ${slides.length}`;
+}
+
+document.getElementById('prev').onclick = () => go(cur - 1);
+document.getElementById('next').onclick = () => go(cur + 1);
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') { e.preventDefault(); go(cur + 1); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(cur - 1); }
+});
+let tx = 0;
+document.addEventListener('touchstart', e => { tx = e.touches[0].clientX; });
+document.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx;
+  if (Math.abs(dx) > 50) go(dx < 0 ? cur + 1 : cur - 1);
+});
+</script>
+</body>
+</html>

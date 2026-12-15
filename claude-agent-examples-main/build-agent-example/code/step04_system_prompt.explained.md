@@ -1,5 +1,7 @@
 # `step04_system_prompt.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 在 step03 多轮记忆的基础上加入 `system` 系统提示词：通过一段高优先级指令设定 Agent 的身份、语气和固定回复格式，展示如何控制模型的行为风格。
@@ -151,7 +153,54 @@ python build-agent-example/code/step04_system_prompt.py
 
 ---
 
-## 8. 小结
+## 8. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–3 | 导入语句 |
+| 5–10 | `.env`、client、`MODEL` 初始化 |
+| 12–18 | 定义 `SYSTEM_PROMPT` 人设与固定格式要求 |
+| 20 | 创建 `history = []` |
+| 22 | 外层 `while True` |
+| 23 | 读取用户输入 |
+| 25 | 追加 user 消息到 `history` |
+| 27–32 | 调用 API，额外传入 `system=SYSTEM_PROMPT`，`messages=history` |
+| 34 | 提取文本回答 |
+| 35 | 打印回答 |
+| 36 | 追加 assistant 回答到 `history` |
+
+## 9. 输入/输出示例
+
+请求体的关键结构：
+
+```json
+{
+  "model": "claude-sonnet-4-5",
+  "max_tokens": 1000,
+  "system": "你是大内太监总管……每次回复前必须加上固定前缀\"奉天承运皇帝诏曰\"……",
+  "messages": [
+    {"role": "user", "content": "今天天气如何？"}
+  ]
+}
+```
+
+终端效果（示意）：
+
+```text
+你: 今天天气如何？
+[Agent回答]: 奉天承运皇帝诏曰：启禀皇上，奴才不知皇上所在何处，但观天象……
+```
+
+注意：`system` 是单独的请求字段，不会出现在 `history` 中，也不会作为一条 assistant/user 消息被记录。
+
+## 10. 静态复核结论
+
+- `system=SYSTEM_PROMPT` 是第 30 行新增的唯一差异；`history` 的维护逻辑与 step03 完全一致。
+- 系统提示词只是"软约束"：模型通常会遵守前缀和尊称，但并非程序强制校验，输出内容不受本地代码检查。
+- `SYSTEM_PROMPT` 为普通三引号字符串，包含前导/尾随换行，对模型通常无影响；提示词是静态的，不随历史或用户变化。
+- step03 中 `next(...)` 无默认值、无异常处理、历史无限增长等边界在本文件同样存在。
+
+## 11. 小结
 
 step04 展示了系统提示词的基本用法：通过独立的 `system` 参数注入身份和输出规范，实现稳定的角色化交互。它为此后各版本中的动态系统提示词（技能菜单、记忆、工具规则等）打下基础。
 

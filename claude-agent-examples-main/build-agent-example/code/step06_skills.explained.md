@@ -1,5 +1,7 @@
 # `step06_skills.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 在 step05 的 Agent 工具循环基础上加入**技能系统（Skills）+ 网页抓取**：启动时扫描项目 `skills/` 目录下的 `SKILL.md`，把技能菜单写进系统提示词；模型遇到相关专题时可先调用 `load_skill` 加载完整技能正文，再结合 `web_fetch` / `run_command` 完成任务。
@@ -328,7 +330,80 @@ python build-agent-example/code/step06_skills.py
 
 ---
 
-## 10. 小结
+## 10. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–9 | 导入 `re`、`subprocess`、`urllib.request`、`yaml`、`HTMLParser`、`Path` 等 |
+| 11–19 | `.env`、client、`MODEL`；`ROOT = Path(__file__).resolve().parents[2]`、`SKILLS_DIR` |
+| 21–65 | `SkillLoader` 类及全局实例 `SKILL_LOADER` |
+| 22–25 | `__init__`：初始化 skills 字典并调用 `_load_all()` |
+| 27–34 | `_load_all`：`skills_dir.rglob("SKILL.md")` 排序扫描；`name` 默认用父目录名；按 name 写入字典 |
+| 36–44 | `_parse_frontmatter`：正则 `^---\n(.*?)\n---\n(.*)`（DOTALL）拆分 YAML frontmatter 与正文 |
+| 46–57 | `get_descriptions`：生成 `  - name: desc [tags]` 菜单；空技能返回 `(no skills available)` |
+| 59–63 | `get_content`：未知技能返回错误文本；已知技能包裹 `<skill name="...">` |
+| 67–88 | `_TextExtractor`：`HTMLParser` 子类，跳过 `script/style`，块级标签换行，合并多余空行 |
+| 90–105 | `web_fetch`：urllib 请求、10s 超时、UTF-8 replace 解码、text/raw 模式、`text[:max_chars]` |
+| 107–117 | `SYSTEM_PROMPT` f-string：人设 + `load_skill` 提示 + `SKILL_LOADER.get_descriptions()` 技能菜单 |
+| 119–158 | `TOOLS`：`run_command`、`web_fetch`、`load_skill` 三个 schema |
+| 160 | `history = []` |
+| 162–165 | 外层循环读取用户输入并追加 user 消息 |
+| 167–174 | 内层调用 API（`system`、`tools`、`messages`） |
+| 176 | 追加 assistant 原始 `message.content` |
+| 178–181 | `stop_reason != "tool_use"` 时取文本回答并 `break` |
+| 183–215 | 遍历 tool_use block，按 `block.name` 分发 `web_fetch` / `run_command` / `load_skill` / 未知工具错误 |
+| 217 | 把 `tool_results` 作为一条 user 消息追加进 history |
+
+## 11. 输入/输出示例
+
+`skills/weather/SKILL.md` 示例：
+
+```markdown
+---
+name: weather
+description: 查询天气
+tags: [天气, 生活]
+---
+# 天气查询
+
+回答天气问题前，先调用 web_fetch 获取天气页面。
+```
+
+`SKILL_LOADER.get_descriptions()` 返回类似：
+
+```text
+  - weather: 查询天气 [ ['天气', '生活'] ]
+```
+
+`load_skill` 工具返回内容形态：
+
+```text
+<skill name="weather">
+# 天气查询
+
+回答天气问题前，先调用 web_fetch 获取天气页面。
+</skill>
+```
+
+`web_fetch` 调用与返回示例：
+
+```json
+{"url": "https://example.com", "extract_mode": "text", "max_chars": 8000}
+```
+
+返回处理后的纯文本（超过 8000 字符时截断）；请求失败时返回字符串 `Error fetching <url>: <异常>`，由模型在下一轮看到。
+
+## 12. 静态复核结论
+
+- `SYSTEM_PROMPT` 只在启动时计算一次（第 107 行 f-string），运行期间新增/修改 `SKILL.md` 不会热更新；`SKILL_LOADER` 是启动时扫描的全局对象。
+- frontmatter 正则要求开头严格为 `---\n`，正文分隔为 `\n---\n`；如果文件使用 CRLF、分隔符格式不标准或缺少闭合分隔线，`_parse_frontmatter` 会把整篇文本当作正文、meta 为 `{}`。YAML 解析错误也会回退为空 meta。
+- 同名技能在 `self.skills[name]` 中后加载的会覆盖先前的（按排序顺序）；未写 `name` 时使用父目录名。
+- `load_skill` 未知技能返回错误字符串，不抛异常；`web_fetch` 无 URL 白名单或协议限制（存在 SSRF/内网访问风险），`extract_mode` 只要不是 `text` 就返回原始 HTML，`max_chars` 参数由模型传入但未校验上限。
+- `_TextExtractor` 只按 `script/style` 标签跳过文本，块级标签列表有限（`p/br/div/li/tr/h1-h4`）；`get_text()` 用正则把 3 个及以上换行合并为 2 个并去掉首尾空白。
+- 第 171 行进入主循环传的是启动时固定的 `SYSTEM_PROMPT`；工具分发与 step05 一样没有最大轮数、无权限确认、`run_command` 仍为 `shell=True`。
+- 第 179 行 `next(...)` 无默认值，终态响应缺 text block 时可能抛 `StopIteration`；外层 `input()` 无 EOF/中断处理。
+
+## 13. 小结
 
 step06 在工具 Agent 之上引入"技能系统"：
 

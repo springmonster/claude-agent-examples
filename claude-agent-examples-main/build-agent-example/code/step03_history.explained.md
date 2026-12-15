@@ -1,5 +1,7 @@
 # `step03_history.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 在 step02 的多轮循环中加入 `history` 对话历史：每次把用户输入和模型回答都追加进列表，并把完整历史作为 `messages` 发给模型，让 Agent 在单次进程内拥有上下文记忆。
@@ -130,7 +132,57 @@ python build-agent-example/code/step03_history.py
 
 ---
 
-## 8. 小结
+## 8. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–3 | 导入语句 |
+| 5–10 | `.env`、client、`MODEL` 初始化 |
+| 12 | 创建空列表 `history = []` |
+| 14 | 外层 `while True` |
+| 15 | 读取用户输入 |
+| 17 | 追加 user 消息到 `history` |
+| 19–23 | 调用 API，传入 `messages=history` |
+| 25 | `next(b.text for b in message.content if b.type == "text")` 提取文本 |
+| 26 | 打印回答 |
+| 27 | 把 assistant 回答追加到 `history` |
+
+## 9. 输入/输出示例
+
+第一轮：
+
+```text
+你: 我叫小明，喜欢喝奶茶
+[Agent回答]: 记住了，皇上……（示意）
+```
+
+此时 `history` 为：
+
+```json
+[
+  {"role": "user", "content": "我叫小明，喜欢喝奶茶"},
+  {"role": "assistant", "content": "记住了……"}
+]
+```
+
+第二轮：
+
+```text
+你: 我喜欢喝什么？
+[Agent回答]: 奶茶。
+```
+
+第二轮请求中的 `messages` 包含 3 条消息（两条旧消息 + 新的 user 消息），因此模型能引用上文。
+
+## 10. 静态复核结论
+
+- 历史仅保存在进程内存的 `history` 列表里，退出进程即丢失；没有磁盘持久化。
+- `history` 无限增长，长对话会超出模型上下文窗口，也没有截断或压缩逻辑。
+- 第 25 行用 `next(...)` 且未提供默认值；若响应中没有 text block 会抛出 `StopIteration`。
+- 只保存最终文本回复，不保存原始 content blocks；当前没有工具调用所以可行，step05 会改为保存原始 `message.content`。
+- 没有异常处理，输入和 API 调用失败会直接中断程序。
+
+## 11. 小结
 
 step03 引入的 `history` 是后续所有 Agent 的核心数据结构：上下文记忆不是模型状态，而是客户端在每次请求里附带的历史。后续 step04 加系统提示词控制人设，step05 会让 `history` 进一步容纳 `tool_use` / `tool_result` 结构。
 

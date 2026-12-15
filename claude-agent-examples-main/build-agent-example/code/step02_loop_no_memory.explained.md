@@ -1,5 +1,7 @@
 # `step02_loop_no_memory.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 在 step01 基础上加一个 `while True` 交互循环：可以连续问多次，但每次请求**只发送当前这一条用户输入**，模型没有上下文记忆。
@@ -126,7 +128,47 @@ python build-agent-example/code/step02_loop_no_memory.py
 
 ---
 
-## 9. 小结
+## 9. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–3 | 导入语句 |
+| 5–10 | `.env` 加载、client 初始化、`MODEL` 读取（与 step01 相同） |
+| 12 | `while True:` 建立无限交互循环 |
+| 13 | 读取用户输入 |
+| 15–19 | 调用 API；`messages` 每次都重新构造为 `[{"role": "user", "content": user_input}]` |
+| 21–23 | 打印 text block |
+
+## 10. 输入/输出示例
+
+```text
+你: 我叫小明
+[Agent回答]: 你好，小明！很高兴认识你。
+
+你: 我刚才说我叫什么？
+[Agent回答]: 抱歉，我不知道你的名字，你还没有告诉我。
+```
+
+第二轮的请求里只有当前这一句：
+
+```json
+{
+  "model": "claude-sonnet-4-5",
+  "max_tokens": 1000,
+  "messages": [
+    {"role": "user", "content": "我刚才说我叫什么？"}
+  ]
+}
+```
+
+## 11. 静态复核结论
+
+- 每一轮都会覆盖 `messages`，没有把历史保存到任何列表，所以模型确实"没有记忆"；这是 step03 要解决的问题。
+- `while True` 没有退出命令，也没有捕获 `EOFError` / `KeyboardInterrupt`；只能靠 Ctrl-C 或关闭终端结束，通常会打印 traceback。
+- 每次请求没有 `system`、没有 `tools`、没有重试；也没有保留 `message` 对象。
+- 输出只打印 text block，与 step01 一致。
+
+## 12. 小结
 
 step02 把单次调用变成多轮交互，但没有解决上下文记忆问题。这一版的价值是作为反例：**循环只让程序反复调用 API，不会自动让模型"记住"上一轮**。下一版 step03 才会引入 `history` 列表。
 

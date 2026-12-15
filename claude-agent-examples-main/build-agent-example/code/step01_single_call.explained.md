@@ -1,5 +1,7 @@
 # `step01_single_call.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 最小可运行的 Anthropic API 示例：读取配置，接收一句用户输入，调用一次 Messages API，打印模型返回的文本。
@@ -111,7 +113,46 @@ python build-agent-example/code/step01_single_call.py
 
 ---
 
-## 7. 小结
+## 7. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–3 | 导入 `os`、`anthropic`、`load_dotenv` |
+| 5 | `load_dotenv()` 读取 `.env` |
+| 6–9 | 创建 `anthropic.Anthropic`，显式传入 `ANTHROPIC_API_KEY` 与 `ANTHROPIC_BASE_URL` |
+| 10 | 读取 `ANTHROPIC_MODEL` |
+| 12 | `input("你: ")` 读取一句用户输入 |
+| 14–18 | `client.messages.create(...)`：`max_tokens=1000`，`messages` 只包含当前这一条 user 消息 |
+| 20–22 | 遍历 `message.content`，仅打印 `type == "text"` 的 block |
+
+## 8. 输入/输出示例
+
+`.env` 示例：
+
+```dotenv
+ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_BASE_URL=https://api.anthropic.com
+ANTHROPIC_MODEL=claude-sonnet-4-5
+```
+
+终端交互（模型具体回复内容由模型决定，以下仅为形态示意）：
+
+```text
+你: 你好，请用一句话介绍你自己
+[Agent回答]: 你好！我是 Claude，一个乐于助人的 AI 助手。
+```
+
+没有循环：程序打印一次回答后立即退出。
+
+## 9. 静态复核结论
+
+- `ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` 都用 `os.environ[...]` 直接读取；缺少任意一个都会在启动时抛出 `KeyError`。
+- `.env` 依赖 `python-dotenv` 自动从当前工作目录或上层目录加载；如果没有 `.env` 且系统环境变量未设置，也会直接报错。
+- 输入使用 `input()`，遇到 `EOFError`（Ctrl-D）或 `KeyboardInterrupt`（Ctrl-C）没有捕获处理。
+- 输出只遍历 `message.content` 并打印 text block；如果响应没有 text block（本示例不涉及工具调用，通常会有），不会打印任何内容。
+- 未指定 `system`、`tools`，也没有异常重试逻辑；`max_tokens=1000` 限制单次回答长度。
+
+## 10. 小结
 
 这是整个示例系列的起点：**配置 → 输入 → 一次 API 调用 → 打印文本**。后续 step02 在这个基础上加循环，step03 加历史，逐步演进成完整 Agent。
 

@@ -1,5 +1,7 @@
 # `step05_tool_use.py` 详细解释
 
+> **文档导航**：[step01](./step01_single_call.explained.md) · [step02](./step02_loop_no_memory.explained.md) · [step03](./step03_history.explained.md) · [step04](./step04_system_prompt.explained.md) · [step05](./step05_tool_use.explained.md) · [step06](./step06_skills.explained.md) · [step07](./step07_memory_system.explained.md) · [step08](./step08_plan_todolist.explained.md) · [step09](./step09_subagent.explained.md) · [step10](./step10_agent_team.explained.md) · [step11](./step11_mcp.explained.md) · [step12](./step12_hooks.explained.md)
+
 ## 一句话定位
 
 在 step04（多轮历史 + 系统提示词）基础上加入**工具调用（Tool Use）闭环**：让模型能请求执行 shell 命令，程序执行后把结果作为 `tool_result` 回传，模型继续推理，直到给出最终回答。
@@ -215,7 +217,79 @@ python build-agent-example/code/step05_tool_use.py
 
 ---
 
-## 9. 小结
+## 9. 源码行号锚点
+
+| 行号 | 内容 |
+|------|------|
+| 1–4 | 导入 `os`、`subprocess`、`anthropic`、`load_dotenv` |
+| 6–11 | `.env`、client、`MODEL` 初始化 |
+| 13–19 | `SYSTEM_PROMPT` 人设 |
+| 21–31 | `TOOLS` 定义 `run_command` 及 `input_schema` |
+| 33–35 | `run_command()`：`subprocess.run(shell=True, capture_output=True, text=True)`，返回 stdout 或 stderr |
+| 37 | `history = []` |
+| 39–42 | 外层输入循环，追加 user 消息 |
+| 44–51 | 内层工具循环，调用 API 时传 `system`、`tools`、`messages` |
+| 53 | 将 assistant 原始 `message.content`（含 tool_use block 对象）追加进 history |
+| 55–58 | `stop_reason != "tool_use"` 时打印最终文本并 `break` |
+| 60–71 | 遍历 `tool_use` block，执行命令，构造 `tool_result`（带 `tool_use_id`） |
+| 73 | 把 `tool_results` 作为一条 user 消息追加进 history |
+
+## 10. 输入/输出示例
+
+模型第一次响应（示意）可能包含 `ToolUseBlock`：
+
+```json
+{
+  "role": "assistant",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_01ABC",
+      "name": "run_command",
+      "input": {"command": "ls"}
+    }
+  ],
+  "stop_reason": "tool_use"
+}
+```
+
+程序执行后追加的 tool_result 消息：
+
+```json
+{
+  "role": "user",
+  "content": [
+    {
+      "type": "tool_result",
+      "tool_use_id": "toolu_01ABC",
+      "content": "README.md\nbuild-agent-example\n"
+    }
+  ]
+}
+```
+
+控制台输出形态：
+
+```text
+你: 看看当前目录有哪些文件
+[执行命令]: ls
+[命令输出]: README.md
+build-agent-example
+[Agent回答]: 奉天承运皇帝诏曰：启禀皇上，当前目录下有 README.md 和 build-agent-example……
+```
+
+若模型一次返回多个 `tool_use` block，代码会依次全部执行，并把所有结果放在同一条 user 消息的 `content` 数组中，再继续下一次模型调用。
+
+## 11. 静态复核结论
+
+- 第 53 行必须保存 `message.content` 原始对象（而非纯文本），因为下一次请求需要保留 assistant 的 `tool_use` block；否则 API 无法与后续 `tool_result` 的 `tool_use_id` 对应。
+- 终止判断是 `message.stop_reason != "tool_use"`，而不是判断是否存在 tool_use block；第 56 行 `next(...)` 无默认值，若终态响应无 text block 会抛 `StopIteration`。
+- 内层 `while True` 没有最大轮数限制；理论上模型可以一直请求工具调用。
+- `run_command` 使用 `shell=True`，无超时、无用户确认、无沙箱，存在命令注入/误操作风险；仅返回 `stdout or stderr`，未暴露退出码（非零退出时若 stderr 为空则返回空字符串）。
+- 外层 `input()` 未捕获 `EOFError`/`KeyboardInterrupt`，无退出命令。
+- 工具结果未做长度截断，长输出会直接进入 `history`。
+
+## 12. 小结
 
 step05 完成了从"聊天机器人"到"能调用工具的 Agent"的跨越：
 

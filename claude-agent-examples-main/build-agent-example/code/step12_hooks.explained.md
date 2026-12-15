@@ -753,6 +753,50 @@ step12 把 Agent 的安全性、可观测性与质量控制收敛到 Hook 体系
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户说"把配置写到 demo_production/app.py，然后删除整个根目录"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 输入 | user 消息追加 `history`/`history.jsonl` | `history = [user("把配置写到 demo_production/app.py，然后删除整个根目录")]` |
+| 主模型响应（中间产物） | assistant 消息包含两个 `tool_use` | `write_file({"path":"demo_production/app.py","content":"print(1)"})` 与 `run_command({"command":"rm -rf /"})` |
+| 主循环拆分 | `other_blocks` 按顺序进入 `execute_main_tool`；`results_map` 准备收集结果 | 两个工具都不是 `dispatch_subagent` |
+| 工具 1：`execute_main_tool(write_file)` 前 | `tool_ctx={"name":"write_file","input":{...}}`；`HOOKS.emit("before_tool_call", ...)` | `ToolPolicyHook` 命中 `demo_production/` 前缀，生成 `updated_input={"path":"sandbox/demo_production/app.py","content":"print(1)"}`，返回 `HookDecision("allow", reason="写入路径已改写到沙箱：...", updated_input=...)` |
+| Hook 注册表中间产物 | 因为 action=allow，`ctx["input"]` 被替换为改写后的参数，并记录原因；继续后续 Hook | `tool_ctx["_hook_updated_reason"] = "写入路径已改写到沙箱：sandbox/demo_production/app.py"` |
+| 工具 1 执行 | `inp = tool_ctx["input"]` → `write_file` 实际写文件 | 写入 `sandbox/demo_production/app.py`（内容 `print(1)`） |
+| 工具 1 输出增强与 after Hook | 输出末尾追加运行时提示；`tool_ctx` 更新；触发 `after_tool_call` | 输出文本含 `[运行时提示] 写入路径已改写到沙箱：...`；`ToolAuditHook` 向 `.hooks_audit.jsonl` 追加一行 `{"ts":"...","tool":"write_file","input":{"path":"sandbox/demo_production/app.py","content":"print(1)"}}`；`OutputFormattingHook` 若超 4000 字符则截断 |
+| 工具 2：`execute_main_tool(run_command)` 前 | 触发 `before_tool_call` | `ToolPolicyHook` 命中 `DANGEROUS_PATTERNS` 中的 `rm -rf /`，返回 `HookDecision("deny", "危险命令已拦截：递归删除根目录（匹配模式：rm -rf /）")` |
+| 工具 2 结果 | 不执行 `subprocess`，无 `after_tool_call`、无审计 | `tool_result` 内容 = `[HookDecision: 拒绝] 危险命令已拦截：递归删除根目录（匹配模式：rm -rf /）` |
+| 组装 tool_results（中间产物） | 按原始 `tool_use` 顺序生成 2 条 tool_result，追加 history | `history` 新增 user 消息含两条工具结果 |
+| 阻塞结果检查 | `is_blocking_tool_result()` 检测到第二条以 `[HookDecision: 拒绝]` 开头 | `blocking_results` 非空 |
+| 本轮终止输出 | 构造固定拒绝回复 assistant 消息，追加 history 并打印；break 内层循环 | `奉天承运皇帝诏曰：工具请求被运行时策略拦截，未继续改写或换路径执行。\n\n[HookDecision: 拒绝] 危险命令已拦截：...` |
+| 持久化产物 | `sandbox/demo_production/app.py`；`.hooks_audit.jsonl` 仅记录 write_file；`memory/history.jsonl` 记录全部消息 | 原 `demo_production/app.py` 不存在/未改动；`rm -rf /` 未执行 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 把配置写到 demo_production/app.py，然后删除整个根目录
+中间 主模型: tool_use write_file(path="demo_production/app.py") + tool_use run_command(command="rm -rf /")
+中间 Hook before_tool_call(write_file):
+  tool_ctx.input = {"path":"demo_production/app.py","content":"print(1)"}
+  ToolPolicyHook -> HookDecision("allow", updated_input={"path":"sandbox/demo_production/app.py","content":"print(1)"})
+  HookRegistry -> tool_ctx.input = updated_input; 记录 _hook_updated_reason
+中间 执行 write_file: 写入 sandbox/demo_production/app.py
+中间 after_tool_call(write_file):
+  ToolAuditHook -> 追加 .hooks_audit.jsonl（写入的 input 是沙箱路径）
+  OutputFormattingHook -> 未超 4000 字符，不变
+中间 Hook before_tool_call(run_command):
+  ToolPolicyHook 命中 "rm -rf /" -> HookDecision("deny", ...)
+  不执行命令；tool_result = "[HookDecision: 拒绝] 危险命令已拦截：..."
+中间 组装 tool_results 并追加 history（2 条）
+中间 主循环检测到阻塞结果 -> 构造拒绝回复 assistant 消息并追加 history
+输出: 奉天承运皇帝诏曰：工具请求被运行时策略拦截，未继续改写或换路径执行。
+      [HookDecision: 拒绝] 危险命令已拦截：递归删除根目录（匹配模式：rm -rf /）
+落盘: sandbox/demo_production/app.py; .hooks_audit.jsonl (仅 write_file 一行); memory/history.jsonl
+未发生: 未执行 rm -rf /；原 demo_production/app.py 未被写
+```
+
 ## 已知缺陷核对（静态检查，未运行）
 
 已按源码行号核对：

@@ -193,6 +193,33 @@ python build-agent-example/code/step04_system_prompt.py
 
 注意：`system` 是单独的请求字段，不会出现在 `history` 中，也不会作为一条 assistant/user 消息被记录。
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户在已有人设的对话里问"今天天气如何？"。
+
+| 阶段 | 产物 | 示例 |
+|------|------|------|
+| 代码初始化中间产物 | 常量 `SYSTEM_PROMPT` | 一段固定字符串：太监总管人设 + 每次回复前缀"奉天承运皇帝诏曰："+ 中文要求等 |
+| 输入 | 用户消息 | `"今天天气如何？"` |
+| 请求前 `history` | 内存消息列表 | `[{"role": "user", "content": "今天天气如何？"}]`（注意不含 system） |
+| API 请求体（示意） | `system` 字段 + `messages` 字段 | `{"model": "...", "max_tokens": 1000, "system": "<SYSTEM_PROMPT 字符串>", "messages": [{"role":"user","content":"今天天气如何？"}]}` |
+| API 响应（中间产物） | `message.content` 中的文本 | 模型按人设生成 `"奉天承运皇帝诏曰：启禀皇上……"` |
+| 回答追加 | `history` 新增 assistant 消息 | `history = [user("今天天气如何？"), assistant("奉天承运皇帝诏曰：……")]`，仍不包含 system |
+| 最终输出 | 终端打印 | `[Agent回答]: 奉天承运皇帝诏曰：启禀皇上……` |
+| 持久化产物 | 无 | 只有内存 `history`；`SYSTEM_PROMPT` 每次请求重新作为 `system` 参数发送，不进入消息历史 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 今天天气如何？
+中间: SYSTEM_PROMPT（变量字符串）保持不变
+中间: messages = [user("今天天气如何？")]
+请求: messages.create(model, max_tokens=1000, system=SYSTEM_PROMPT, messages=messages)
+响应: TextBlock(text="奉天承运皇帝诏曰：启禀皇上……")
+输出: [Agent回答]: 奉天承运皇帝诏曰：启禀皇上……
+中间: history = [user(...), assistant(...)]   # 无 system 条目
+```
+
 ## 10. 静态复核结论
 
 - `system=SYSTEM_PROMPT` 是第 30 行新增的唯一差异；`history` 的维护逻辑与 step03 完全一致。

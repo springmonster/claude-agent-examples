@@ -337,6 +337,41 @@ step07 把"一次性的聊天循环"升级为带记忆的 Agent：
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户在一段较长对话后说"再帮我看看刚才的结论"；假设 `history` 已累计 18 条，本轮回答追加 assistant 后变成 19 条，触发压缩（默认 `COMPACT_AFTER_MESSAGES=18`）。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 启动时磁盘中间产物 | `ensure_files()` 后的记忆文件 | `memory/MEMORY.md`、`templates/USER.md`、`memory/history.jsonl`、`memory/YYYY-MM-DD.md`（可能为空） |
+| 输入 | `input()` 得到用户文本 | `你: 再帮我看看刚才的结论` |
+| 追加用户消息 | `history` 第 19 条；`history.jsonl` 新增一行 | `{"ts":"2026-12-15 14:30:00","role":"user","content":"再帮我看看刚才的结论"}` |
+| 每次模型调用前 | `build_system_prompt()` 字符串 | 人设 + `MEMORY.md` 内容 + `USER.md` 内容 + 今日情景 + 技能菜单 |
+| API 请求（示意） | `messages=history`（19 条）、`max_tokens=1000`、`tools=TOOLS` | — |
+| API 响应/工具循环（中间产物） | assistant 原始 content 追加到 `history`；若 `tool_use` 则执行工具并追加 user `tool_result` | `history.jsonl` 每次追加一条对应 JSONL 记录 |
+| 最终回答（`stop_reason != "tool_use"`） | 取文本打印；调用 `compact_history(history)` | 打印 `[Agent回答]: 奉天承运皇帝诏曰：……` |
+| 压缩中间产物 | 切分 + 填充 prompt | `old_messages = history[:-10]`（9 条）；`recent_messages = history[-10:]`（10 条）；`compact_prompt.md` 填入 `{old_conversation}`、`{current_memory}`、`{current_user}`、`{today_episode}`、`{now_hhmm}` |
+| 整理模型输出（中间产物） | 三段 XML | `<episode>## 14:30 ...</episode>`、`<updated_memory>...</updated_memory>`、`<updated_user>...</updated_user>` |
+| 落盘产物 | 更新三个记忆文件 | `memory/YYYY-MM-DD.md` 追加 episode；`memory/MEMORY.md` 覆盖为 updated_memory；`templates/USER.md` 覆盖为 updated_user |
+| 内存最终产物 | `history` 只剩最近 10 条 | 终端打印 `[记忆已压缩] old=9 recent=10`（示意）；`history` 被替换为 `recent_messages` |
+| 下一轮输入 | 新的 system prompt 已包含更新后的记忆；`history` 从 10 条 + 新 user 消息继续 | 新请求 `messages` 长度 = 11 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 再帮我看看刚才的结论
+中间 history: 共 19 条（每轮 user / assistant 内容块批次 / tool_result 批次各算 1 条）
+中间 模型最终回答: "奉天承运皇帝诏曰：……"
+中间 压缩前: old=history[:-10]（9 条）, recent=history[-10:]（10 条）
+中间 整理请求: compact_prompt.md（填入旧对话 + 当前 MEMORY/USER/今日情景 + 当前时间）
+中间 整理响应: <episode>...</episode><updated_memory>...</updated_memory><updated_user>...</updated_user>
+落盘: 今日情景追加 episode；MEMORY.md 覆盖；USER.md 覆盖
+最终 history: recent 10 条
+终端: [记忆已压缩] old=9 recent=10（文案以源码为准）
+```
+
+若整理模型调用异常：无任何落盘变化，`history` 保持 19 条完整，仅打印失败信息。
+
 ## 已知缺陷核对（静态检查）
 
 本次已按源码行号核对（未运行脚本）：

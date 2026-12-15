@@ -359,6 +359,39 @@ step08 的核心变化是"让 Agent 有显式的执行计划"：
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户要求完成两件事："先阅读 README，再写一份总结"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 输入 | 用户消息追加 `history`/`history.jsonl`；`TODOS` 初始为 `[]` | `history = [user("先阅读 README，再写一份总结")]` |
+| 第 1 次响应 | 模型调用 `update_todos` 提交完整计划 | `tool_use {"name":"update_todos","input":{"todos":[{"id":1,"content":"阅读 README","status":"in_progress"},{"id":2,"content":"写总结","status":"pending"}]}}` |
+| `update_todos` 处理 | 全局变量 `TODOS` 被替换；返回汇总文本作为 tool_result | `TODOS = [{"id":1,"content":"阅读 README","status":"in_progress"},{"id":2,"content":"写总结","status":"pending"}]`；打印 `[计划已更新]`；tool_result 包含数量汇总和渲染列表 |
+| 下一轮响应 | 模型完成第 1 项后可能只输出最终回答，或先调用工具更新状态 | 假设模型先给最终回答，此时 `TODOS` 中 #1 仍非 completed |
+| 最终回答检查（中间产物） | 主循环发现未完成项，不结束本轮，追加一条 user 提醒消息 | `history` 新增 `user("当前计划尚未全部完成：\n[~] #1 ...\n[ ] #2 ...\n请继续逐项执行，并把进度更新到 update_todos。")`（实际文案以源码为准） |
+| 继续循环（中间产物） | 下一次请求的 `messages` 包含提醒；模型调用 `update_todos` 更新状态 | `TODOS` 变为 2 项均 `completed`；`tool_result` 返回新汇总 |
+| 最终回答 | 模型输出总结文本；主循环检查 `TODOS` 全部完成 | 打印 `[最终计划状态 - 全部办妥]`（示意）+ 渲染列表；随后 `TODOS = []` |
+| 最终输出/持久化 | 终端打印；`history.jsonl` 追加所有消息；`TODOS` 仅内存 | 进程退出后计划清空，不写计划文件 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 先阅读 README，再写一份总结
+中间 history: 1 条 user 消息
+中间 模型响应: tool_use update_todos(todos=[1:in_progress, 2:pending])
+中间 TODOS: [1:in_progress, 2:pending]
+中间 tool_result: 计划已更新 + 数量汇总 + 渲染文本
+中间 模型最终回答1: "已完成第一部分……"
+中间 主循环检查: TODOS 仍有 pending/in_progress -> 追加 user 提醒消息到 history，continue 内层循环
+中间 模型响应2: tool_use update_todos(todos=[1:completed, 2:completed])
+中间 TODOS: [1:completed, 2:completed]
+中间 tool_result2: 计划全部完成汇总
+输出 模型最终回答2: 总结正文
+输出 主循环: [最终计划状态 - 全部办妥] + 列表；TODOS = []
+持久化: history.jsonl 记录全部 user/assistant/tool 消息（仅读取 MEMORY/USER/今日情景，不写回）
+```
+
 ## 已知缺陷核对（静态检查）
 
 本次已按源码行号核对（未运行脚本）：

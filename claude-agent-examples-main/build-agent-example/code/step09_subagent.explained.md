@@ -366,6 +366,42 @@ step09 把 Agent 从"单线程全能助手"升级成"主从协作结构"：
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户要求"审查 step08 的 TodoList 实现并写入 summary.md"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 主输入 | 主 `history` 新增 user 消息 | `history = [user("审查 step08 的 TodoList 实现并写入 summary.md")]` |
+| 主模型第 1 次响应 | 主模型发出 `dispatch_subagent` | `tool_use {"name":"dispatch_subagent","input":{"task":"审查 step08 ...","agent_type":"neiguan_yingzao","purpose":"审查 TodoList"}}` |
+| 主循环拆分（中间产物） | `dispatch_blocks` 与非 dispatch blocks 分离 | 该次只有 1 个 dispatch block → 顺序调用 `run_subagent(...)` |
+| 子 Agent 初始化（中间产物） | 独立 `messages`、独立 system prompt、白名单 `tools` | `messages = [user("审查 step08 ...")]`；`tools` 为 `neiguan_yingzao` 专属 7 个基础工具 |
+| 子 Agent 工具循环（中间产物，仅在子上下文） | 子模型调用 `read_file`/`glob`/`grep`/`write_file` 等；每次 tool_result 追加到子 `messages` | 例：`read_file("build-agent-example/code/step08_plan_todolist.py")` 返回源码文本；`write_file("summary.md", "...")` 返回写入说明；这些中间消息**不进入主 `history`** |
+| 子 Agent 最终响应 | 取最终文本作为结论 | `"已审查：update_todos 强制同时仅一个 in_progress；全部完成后清空。已写入 summary.md。"`（示意） |
+| 主 `history` 新增 | 主模型 assistant `tool_use` + 一条 user `tool_result`（仅摘要字符串） | `history = [user, assistant(tool_use dispatch_subagent), user(tool_result("已审查：..."))]` |
+| 主模型第 2 次响应 | 汇总后给用户最终回答 | `stop_reason="end_turn"`，文本如"奉天承运皇帝诏曰：已派小太监审查……" |
+| 输出/持久化 | 终端打印；子 Agent 通过工具写入的 `summary.md` 是唯一磁盘产物；主 `history.jsonl` 记录主消息 | 子 Agent 的完整 `messages` 在 `run_subagent` 返回后被丢弃 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 审查 step08 并写入 summary.md
+中间 主 history: [user(...)]
+中间 主模型: tool_use dispatch_subagent(task="审查 step08 ...", agent_type="neiguan_yingzao")
+中间 子 messages: [user("审查 step08 ...")]
+中间 子模型: tool_use read_file(path="...step08...") / grep(pattern=...) / ...
+中间 子 tool_result: 文件内容、grep 输出等（仅保留在子 messages）
+中间 子模型: tool_use write_file(path="summary.md", content="...") -> 工具结果
+中间 子模型最终文本: "已审查……已写入 summary.md"
+中间 主 tool_result: "已审查……已写入 summary.md"（仅摘要）
+中间 主模型最终回答: "奉天承运皇帝诏曰：……"
+输出: 终端打印最终回答
+落盘: summary.md（子 Agent 写入）；主 history.jsonl 记录主消息
+丢弃: 子 messages 全部中间工具调用和输出
+```
+
+若有 2 个 `dispatch_subagent` tool_use，则在"拆分"阶段进入 `ThreadPoolExecutor` 并发执行，每个子任务仍只把各自最终结论汇总回主 `history`，结果按原始 `tool_use` 顺序排列。
+
 ## 已知缺陷核对（静态检查）
 
 本次已按源码行号核对（未运行脚本）：

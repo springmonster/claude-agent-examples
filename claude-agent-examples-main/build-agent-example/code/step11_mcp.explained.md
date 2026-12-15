@@ -456,6 +456,43 @@ mcp_time_get_current_time
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户问"现在几点了？"，项目配置了 `mcp_servers.json` 中的 `time` 服务器。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 启动输入 | 读取 `mcp_servers.json` | `{"servers":{"time":{"enabled":true,"command":".venv/bin/python","args":["build-agent-example/mcp_server_time.py"]}}}` |
+| 启动中间产物 1 | `MCPConfig.get_params("time")` + 启动 stdio 子进程 + `ClientSession.initialize()` | 标准输入/输出管道连接 MCP Server 子进程 |
+| 启动中间产物 2 | `MCPClient.list_tools()` 返回工具定义；`load_mcp_clients()` 注册 | 假设 Server 提供工具 `get_current_time`；`MCP_TOOL_MAP["mcp_time_get_current_time"] = (mcp_client, tool)`；`MCP_CLIENTS["time"] = mcp_client` |
+| 启动中间产物 3 | `build_tool_schemas(TOOLS)` 把 MCP 工具 schema 追加到主工具列表 | `TOOLS` 末尾新增 `{"name":"mcp_time_get_current_time","description":"...","input_schema":{...}}`；终端打印 `[MCP] 已连接 'time'，提供 1 个工具`（示意） |
+| 输入 | 用户消息进入 `history` | `你: 现在几点了？` → `history = [user("现在几点了？")]` |
+| 主模型请求 | `messages=history`、`tools=TOOLS`（含 MCP schema）、`max_tokens=20000` | — |
+| 主模型响应（中间产物） | tool_use 使用暴露给模型的带前缀名称 | `{"type":"tool_use","id":"toolu_01","name":"mcp_time_get_current_time","input":{}}` |
+| 主循环路由（中间产物） | 检测到 `block.name in MCP_TOOL_MAP`，取出 `(client, tool)` | 原始工具名为 `get_current_time`；调用 `client.call_tool("get_current_time", {})` |
+| MCP 调用内部（中间产物） | `asyncio.run(_acall_tool)` 启动新的 Server 子进程 + `initialize()` + `call_tool()` | 子进程执行 `build-agent-example/mcp_server_time.py`，通过 stdio 返回 `CallToolResult` |
+| 结果转换 | `_result_to_text(result)` | `TextContent(text="2026-12-15 14:30:00")` → `"2026-12-15 14:30:00"` |
+| 主 `history` 新增 | tool_result user 消息 | `history` 追加 `user([{"type":"tool_result","tool_use_id":"toolu_01","content":"2026-12-15 14:30:00"}])` |
+| 主模型第 2 次响应 | 综合工具结果回答 | `"奉天承运皇帝诏曰：启禀皇上，此刻是 2026-12-15 14:30……"` |
+| 输出/持久化 | 终端打印；子进程随会话结束退出；无 MCP 状态落盘 | `/mcp` 可随时打印 `## time` 与工具清单；`history.jsonl` 追加主消息 |
+
+**完整轨迹**：
+
+```text
+启动输入: mcp_servers.json -> time -> .venv/bin/python build-agent-example/mcp_server_time.py
+启动中间: list_tools -> get_current_time
+启动注册: MCP_TOOL_MAP["mcp_time_get_current_time"] = (client, tool)
+启动输出: TOOLS 追加 schema; [MCP] 已连接 'time'...
+输入: 你: 现在几点了？
+中间 history: [user("现在几点了？")]
+中间 主模型: tool_use mcp_time_get_current_time(input={})
+中间 路由: MCP_TOOL_MAP -> tool.name="get_current_time"
+中间 MCP: asyncio.run(stdio_client + ClientSession.initialize + call_tool)
+中间 工具结果: _result_to_text -> "2026-12-15 14:30:00"
+中间 history: [user, assistant(tool_use), user(tool_result)]
+输出: 主模型最终回答 "奉天承运皇帝诏曰：……"
+```
+
 ## 已知缺陷核对（静态检查，未运行）
 
 已按源码行号核对 step11 中的不一致点：

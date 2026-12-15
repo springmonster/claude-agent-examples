@@ -280,6 +280,36 @@ build-agent-example
 
 若模型一次返回多个 `tool_use` block，代码会依次全部执行，并把所有结果放在同一条 user 消息的 `content` 数组中，再继续下一次模型调用。
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户问"看看当前目录有哪些文件"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 输入 | 用户消息追加到 `history` | `history = [{"role":"user","content":"看看当前目录有哪些文件"}]` |
+| 第 1 次请求 | `messages=history`、`tools=[run_command schema]`、`system=SYSTEM_PROMPT` | — |
+| 第 1 次响应（中间产物） | assistant 消息含 `ToolUseBlock` | `content=[{"type":"tool_use","id":"toolu_01ABC","name":"run_command","input":{"command":"ls"}}]`，`stop_reason="tool_use"` |
+| 追加 assistant | 原始 `message.content` 写入 `history` | `history` 变为 2 条（user + assistant tool_use） |
+| 程序执行工具（中间产物） | `block.input["command"]` → `subprocess.run` 输出 | 执行 `ls`，得到 `"README.md\nbuild-agent-example\n"` |
+| 构造工具结果 | 新增 user 消息含 `ToolResultBlock` | `{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01ABC","content":"README.md\nbuild-agent-example\n"}]}`，追加后 `history` 共 3 条 |
+| 第 2 次请求 | 同一 `history` 带着 tool_result 再发给模型 | — |
+| 第 2 次响应 | 最终文本 | `"奉天承运皇帝诏曰：启禀皇上，当前目录下有 README.md 和 build-agent-example……"`，`stop_reason="end_turn"` |
+| 追加 assistant + 输出 | `history` 共 4 条；终端打印 | `[Agent回答]: 奉天承运皇帝诏曰：……` |
+| 持久化产物 | 无 | `history` 只在内存，退出即失 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 看看当前目录有哪些文件
+中间 history: [user("看看当前目录有哪些文件")]
+中间 模型响应1: stop_reason="tool_use", tool_use={id:"toolu_01ABC", name:"run_command", input:{command:"ls"}}
+中间 history: [user, assistant(tool_use)]
+中间 工具结果: "README.md\nbuild-agent-example\n"
+中间 history: [user, assistant(tool_use), user(tool_result)]
+中间 模型响应2: stop_reason="end_turn", text="奉天承运皇帝诏曰：启禀皇上……"
+输出: [Agent回答]: 奉天承运皇帝诏曰：启禀皇上……
+```
+
 ## 11. 静态复核结论
 
 - 第 53 行必须保存 `message.content` 原始对象（而非纯文本），因为下一次请求需要保留 assistant 的 `tool_use` block；否则 API 无法与后续 `tool_result` 的 `tool_use_id` 对应。

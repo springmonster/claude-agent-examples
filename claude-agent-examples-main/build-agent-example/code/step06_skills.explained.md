@@ -393,6 +393,40 @@ tags: [天气, 生活]
 
 返回处理后的纯文本（超过 8000 字符时截断）；请求失败时返回字符串 `Error fetching <url>: <异常>`，由模型在下一轮看到。
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户问"查一下北京的天气并总结"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 启动阶段（中间产物） | `SKILL_LOADER` 缓存技能；`get_descriptions()` 菜单；`SYSTEM_PROMPT` 拼接结果 | 菜单行形如 `- weather: 查询天气 [['天气','生活']]`；system 保留人设 + 技能说明 + 调用规则 |
+| 输入 | 用户消息 | `你: 查一下北京的天气并总结` |
+| 第 1 次请求 | `system` + `tools=[run_command, web_fetch, load_skill]` + `messages` | — |
+| 第 1 次响应 | 模型决定先加载技能：`tool_use` | `{"name":"load_skill","input":{"name":"weather"}}` |
+| 工具执行（中间产物） | `SkillLoader.get_content("weather")` | 返回 `<skill name="weather">\n# 天气查询\n...\n</skill>`，作为 tool_result 追加到 `history` |
+| 第 2 次请求 | 携带 load_skill 结果继续 | — |
+| 第 2 次响应 | 模型调用抓取工具：`tool_use` | `{"name":"web_fetch","input":{"url":"https://...","extract_mode":"text","max_chars":8000}}` |
+| 工具执行（中间产物） | `web_fetch()` 内部：urllib 取 HTML → `_TextExtractor` 提取正文 → 按 `max_chars` 截断 | 返回一段纯文本（如 `"北京今天晴，12~20℃……"`），作为 tool_result 追加到 `history` |
+| 第 3 次请求/响应 | 模型综合技能说明和网页文本 | 最终中文回答，`stop_reason="end_turn"` |
+| 最终 `history`（中间产物） | 6 条消息（内存） | `[user, assistant(tool_use load_skill), user(tool_result), assistant(tool_use web_fetch), user(tool_result), assistant(final text)]` |
+| 最终输出 | 终端打印 | `[Agent回答]: 奉天承运皇帝诏曰：启禀皇上……` |
+| 持久化产物 | 无 | 技能文件只读；不写任何文件 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 查一下北京的天气并总结
+中间 system: 人设 + 技能菜单（含 weather）+ 调用规则
+中间 模型响应1: tool_use load_skill(name=weather)
+中间 工具结果1: <skill name="weather"># 天气查询 ...</skill>
+中间 模型响应2: tool_use web_fetch(url=..., extract_mode=text, max_chars=8000)
+中间 工具结果2: "北京今天晴，12~20℃……"（网页提取文本，最多 8000 字符）
+中间 模型响应3: 最终文本
+输出: [Agent回答]: 奉天承运皇帝诏曰：启禀皇上……
+```
+
+若模型认为无需加载技能，也可能直接调用 `web_fetch`；技能菜单只是运行时注入的能力提示，是否调用由模型决定。
+
 ## 12. 静态复核结论
 
 - `SYSTEM_PROMPT` 只在启动时计算一次（第 107 行 f-string），运行期间新增/修改 `SKILL.md` 不会热更新；`SKILL_LOADER` 是启动时扫描的全局对象。

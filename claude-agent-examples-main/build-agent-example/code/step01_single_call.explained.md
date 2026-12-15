@@ -144,6 +144,33 @@ ANTHROPIC_MODEL=claude-sonnet-4-5
 
 没有循环：程序打印一次回答后立即退出。
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户在终端问一句"你好，请介绍你自己"。
+
+| 阶段 | 产物 | 示例 |
+|------|------|------|
+| 输入（环境） | `.env` 加载到 `os.environ` | `ANTHROPIC_MODEL=claude-sonnet-4-5`、`ANTHROPIC_API_KEY=sk-ant-...` |
+| 输入（终端） | 变量 `user_input` | `"你好，请介绍你自己"` |
+| 请求前中间变量 | `client` 与 `messages` | `messages = [{"role": "user", "content": "你好，请介绍你自己"}]` |
+| API 请求体（示意） | `client.messages.create(...)` 实际参数 | `{"model": "claude-sonnet-4-5", "max_tokens": 1000, "messages": [...], "system": 无, "tools": 无}` |
+| API 响应（中间产物） | `message` 对象 | `message.content = [TextBlock(text="你好！我是 Claude……")]`；`message.stop_reason = "end_turn"` |
+| 输出前处理 | 遍历 `message.content`，取 `block.type == "text"` | 提取文本 `"你好！我是 Claude……"` |
+| 最终输出 | 终端打印 | `[Agent回答]: 你好！我是 Claude……` |
+| 持久化产物 | 无 | 不保存 `history`，不写任何文件；进程退出即结束 |
+
+**完整轨迹**：
+
+```text
+输入: 你: 你好，请介绍你自己
+中间: messages = [{"role": "user", "content": "你好，请介绍你自己"}]
+中间: API 返回 content=[TextBlock(text="你好！我是 Claude……")], stop_reason="end_turn"
+输出: [Agent回答]: 你好！我是 Claude……
+结束: 程序退出，无任何磁盘变化（除 .env 的读取外）
+```
+
+> 模型回复文本为示意，实际内容由模型生成。
+
 ## 9. 静态复核结论
 
 - `ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` 都用 `os.environ[...]` 直接读取；缺少任意一个都会在启动时抛出 `KeyError`。

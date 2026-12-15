@@ -522,6 +522,41 @@ Team: default
 
 ---
 
+## 端到端数据流示例：输入 → 中间产物 → 输出
+
+**场景**：用户说"请招募一个审查员，检查 step09 的并发派单逻辑"。
+
+| 阶段 | 中间产物/输出 | 示例 |
+|------|---------------|------|
+| 主输入 | `history` 新增 user 消息；`history.jsonl` 追加 | `history = [user("请招募一个审查员，检查 step09 的并发派单逻辑")]` |
+| 主模型第 1 次响应 | 发出 `spawn_teammate` 工具调用 | `tool_use {"name":"spawn_teammate","input":{"name":"reviewer","role":"代码审查员","prompt":"检查 step09 的并发派单逻辑"}}` |
+| `TEAM.spawn`（中间产物） | 写入 `.team/config.json`；启动守护线程 | `config.members` 新增 `{"name":"reviewer","role":"代码审查员","status":"working"}`；`threads["reviewer"]` 指向后台线程 |
+| 队友线程初始化（中间产物） | 独立 `messages`、system prompt、tools | `messages = [user("检查 step09 的并发派单逻辑")]`；tools = 7 基础 + `send_message` + `read_inbox` |
+| 主模型收到 tool_result | `spawn` 返回文本写入主 `history` | `"已召入/唤回队友 'reviewer'……"`（示意）作为 user `tool_result` |
+| 队友内部循环（中间产物） | 队友模型调用 `read_file`/`grep` 等；结果只追加到队友 `messages`；最终文本通过 `BUS.send("reviewer","lead", final)` 发送 | 终端打印队友工作日志；`.team/inbox/lead.jsonl` 新增一行 `{"type":"message","from":"reviewer","content":"并发派单结果已核对……","timestamp":...}` |
+| 队友结束本轮 | 状态改为 `idle`，`has_work=False`，继续每秒轮询自己的 inbox | `.team/config.json` 中 reviewer 状态变为 `idle` |
+| 主 Agent 查看回禀（中间产物） | 模型调用 `read_inbox` 或用户输入 `/inbox`；读取后清空 `lead.jsonl` | `tool_result` 为消息 JSON 数组 `[{"type":"message","from":"reviewer",...}]`；`lead.jsonl` 变为空文件 |
+| 主模型最终回答 | 综合回禀答复用户 | `"奉天承运皇帝诏曰：审查员回禀……"` |
+| 持久化产物 | `.team/config.json` + `.team/inbox/*.jsonl` + `memory/history.jsonl` | 进程退出后线程消失；下次启动配置里的 `working/idle` 会被标为 `offline` |
+
+**完整轨迹**：
+
+```text
+输入: 你: 请招募一个审查员，检查 step09 并发派单逻辑
+中间 主 history: [user(...)]
+中间 主模型: tool_use spawn_teammate(name="reviewer", role="代码审查员", prompt="检查 step09 ...")
+落盘 .team/config.json: members += reviewer(status=working)
+中间 线程启动: _teammate_loop("reviewer", ...)
+中间 队友 messages: [user("检查 step09 ...")]
+中间 队友模型: tool_use read_file/grep/... -> 仅追加到队友 messages
+中间 队友最终文本: "并发派单结果已核对……"
+落盘 .team/inbox/lead.jsonl: 追加 {"type":"message","from":"reviewer","content":"并发派单结果已核对……"}
+中间 队友状态: idle
+主模型/用户: 调用 read_inbox 或输入 /inbox
+中间 tool_result: [{"type":"message","from":"reviewer",...}]；lead.jsonl 被清空
+输出: 主模型最终回答
+```
+
 ## 已知缺陷核对（静态检查）
 
 本次已按源码行号核对（未运行脚本）：

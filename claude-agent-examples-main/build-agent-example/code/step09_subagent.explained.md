@@ -1,5 +1,21 @@
 # `step09_subagent.py` 详细解释
 
+> 导航：上一版 [step08_plan_todolist.explained.md](./step08_plan_todolist.explained.md)｜下一版 [step10_agent_team.explained.md](./step10_agent_team.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 路径常量 / `SkillLoader` / `MemoryStore` | `22-115` |
+| `_json_safe` / `_TextExtractor` / `web_fetch` | `118-169` |
+| Todo 状态 / `render_todos` / `update_todos` | `172-209` |
+| `execute_basic_tool`（7 个基础工具） | `212-352` |
+| `build_subagent_prompt` / `SUBAGENT_SPECS` | `354-423` |
+| `resolve_subagent_type` | `427-432` |
+| `run_subagent` | `435-484` |
+| 主 Agent 系统提示词 / `TOOLS` | `488-596` |
+| 主循环 / 派单拆分与并发 / 结果收集 | `600-693`（并发在 `662-675`） |
+
 ## 一句话定位
 
 在 step08（TodoList 计划）基础上引入**子 Agent（Subagent）机制**：主 Agent 把探索、查证、读写文件等细节任务派给拥有独立上下文的小 Agent，只把精简结论收回主对话；并支持多个互不依赖的子任务并发执行。
@@ -303,5 +319,60 @@ step09 把 Agent 从"单线程全能助手"升级成"主从协作结构"：
 - 5 种子 Agent 按职责和权限分工，拥有独立上下文与轮数上限；
 - 主 Agent 负责拆解、派单、汇总，并可并发派出多个子 Agent；
 - 子 Agent 结果以摘要形式回到主上下文，有效控制主上下文体积。
+
+## 输入/输出示例
+
+### 示例 1：单次派单
+
+主模型发出工具调用：
+
+```json
+{
+  "name": "dispatch_subagent",
+  "input": {
+    "task": "阅读 step08 的 TodoList 实现，总结状态校验规则",
+    "agent_type": "sili_suitang",
+    "purpose": "核对 step08 文档"
+  }
+}
+```
+
+`run_subagent()`（`435-484`）会：
+
+1. 新建隔离 `messages = [{"role": "user", "content": task}]`；
+2. 只给子 Agent 传入 `sili_suitang` 白名单工具（`load_skill`、`read_file`、`glob`、`grep`）；
+3. 循环调用模型并用 `execute_basic_tool(..., prefix="子(司礼监随堂小太监)·")` 执行工具；
+4. 模型结束工具调用后，把最终文本作为 `tool_result` 返回主 Agent，例如：
+
+```text
+[小太监回禀]: step08 的 update_todos 要求全量提交；同一时间只允许一个 in_progress；所有项 completed 后会清空 TODOS。
+```
+
+主 `history` 中只新增这条 assistant `tool_use` 和对应 `tool_result` 摘要，不包含子 Agent 内部读文件/搜索的中间消息。
+
+### 示例 2：并发派单
+
+同一条 assistant 消息里出现 2 个 `dispatch_subagent` 时（`662-675`）：
+
+- 拆分 `dispatch_blocks`；
+- 打印 `[并发派遣 2 个小太监...]`；
+- `ThreadPoolExecutor(max_workers=len(dispatch_blocks))` 并发执行 `run_subagent`；
+- 每个结果打印 `[主上下文压缩]: 子代理仅向主 history 追加 N 字`；
+- 结果按原始 `tool_blocks` 顺序写入 `tool_results`（`686-693`），保证 `tool_use_id` 一一对应。
+
+### 示例 3：未知身份回退
+
+若模型传入不存在的 `agent_type`（如 `"unknown"`），`resolve_subagent_type()` 会回退为 `neiguan_yingzao`（`427-431`），该身份拥有全部 7 个基础工具，包括 `write_file`。
+
+---
+
+## 已知缺陷核对（静态检查）
+
+本次已按源码行号核对（未运行脚本）：
+
+- 主 Agent `TOOLS`（`531-596`）只包含 `run_command`、`web_fetch`、`load_skill`、`update_todos`、`dispatch_subagent`，不直接暴露读写文件工具；
+- 子 Agent 工具由 `spec["tools"]` 白名单构造成 schema（`448`），没有 MCP/hooks/压缩；
+- 子 Agent 内部消息是局部变量，返回后丢弃（`453-469`）；
+- 并发路径共享全局 `client` 与打印函数，`_SUBAGENT_COUNTER += 1` 无锁（`441-442`）。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证。

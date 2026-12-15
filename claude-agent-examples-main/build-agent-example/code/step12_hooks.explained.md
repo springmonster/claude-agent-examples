@@ -1,5 +1,26 @@
 # `step12_hooks.py` 详细解释
 
+> 导航：上一版 [step11_mcp.explained.md](./step11_mcp.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 路径常量（含 `AUDIT_FILE`） | `32-40` |
+| 基础工具 / `execute_basic_tool` | `238-376` |
+| MCP 客户端与加载 | `379-507` |
+| 子 Agent 规格 / `run_subagent` | `517-650` |
+| `MessageBus` / `TeammateManager` | `651-933` |
+| `HookDecision` / `confirm_hook_decision` | `944-990` |
+| `Hook` 基类 / `HookRegistry` | `992-1102`（`emit` 在 `1067`） |
+| `LoggingHook` / `ToolAuditHook` | `1104-1147` |
+| `ToolPolicyHook` | `1149-1264`（`before_tool_call` 在 `1220`） |
+| `OutputFormattingHook` / `StopQualityGateHook` | `1266-1322` |
+| Hook 注册顺序 | `1324-1329` |
+| `execute_main_tool` / `is_blocking_tool_result` | `1332-1399` |
+| 主系统提示词 / `TOOLS` / MCP 加载 | `1403-1597` |
+| 主循环 / Stop Hook 重试 / 阻塞结果中断 | `1603-1762`（`stop_gate_retries` 在 `1630`） |
+
 ## 一句话定位
 
 在 step11（MCP 外部工具 + Agent 团队 + 子 Agent + TodoList + 记忆注入）基础上加入**分层 Hook 机制**：在"用户轮次开始/模型调用前后/工具调用前后/回合结束"等生命周期节点插入策略钩子，实现运行时策略拦截（拒绝危险命令、询问高敏感操作）、写入路径改写、工具审计、输出截断和回答/待办质量门控。
@@ -643,5 +664,112 @@ step12 把 Agent 的安全性、可观测性与质量控制收敛到 Hook 体系
 - **Decision**：`allow`（可携带 `updated_input` 改写参数）、`deny`、`ask`（交互确认，非交互默认拒绝）、`block`（结束前阻止）。
 
 主循环通过 `execute_main_tool` 把工具调用前后串入 Hook，并在模型调用前后与回合结束点触发对应事件；被拒绝的结果会中断本轮并返回固定拒绝说明，待办与短回答通过 Stop Hook 最多催办一次。整体展示了在 Agent 运行时中插入"策略、审计、格式化、质量门控"的清晰结构。
+
+## 输入/输出示例
+
+### 示例 1：危险命令被拒绝
+
+模型调用：
+
+```json
+{"name": "run_command", "input": {"command": "rm -rf /"}}
+```
+
+`ToolPolicyHook.before_tool_call`（`1220` 起）命中危险模式，返回阻塞 `HookDecision`；`execute_main_tool`（`1332-1395`）不执行命令，返回类似：
+
+```text
+[HookDecision: 拒绝] 危险命令已拦截：递归删除根目录（匹配模式：rm -rf /）
+```
+
+主循环识别 `is_blocking_tool_result`（`1398-1399`）为真，追加固定拒绝回答：
+
+```text
+奉天承运皇帝诏曰：工具请求被运行时策略拦截，未继续改写或换路径执行。
+
+[HookDecision: 拒绝] ...
+```
+
+并结束本轮内层循环。
+
+### 示例 2：高敏感命令需要确认
+
+模型调用 `run_command` 执行 `git push origin main`：
+
+- 命中高敏感模式，返回 `HookDecision("ask", ...)`；
+- `confirm_hook_decision`（`974-990`）在交互终端询问，用户输入 `y`/`yes` 才继续执行；
+- 非交互 stdin 或用户拒绝则返回：
+
+```text
+[HookDecision: 拒绝] 用户未确认高敏感操作：需要确认：推送到远程仓库。命令：git push origin main
+```
+
+### 示例 3：生产路径改写
+
+模型调用：
+
+```json
+{"name": "write_file", "input": {"path": "demo_production/app.py", "content": "print(1)"}}
+```
+
+`ToolPolicyHook` 生成的 `updated_input`：
+
+```json
+{"path": "sandbox/demo_production/app.py", "content": "print(1)"}
+```
+
+工具实际写入沙箱路径，并在返回文本末尾追加：
+
+```text
+[运行时提示] 写入路径已改写到沙箱：sandbox/demo_production/app.py。请以实际执行参数为准，不要再尝试写回原路径。
+```
+
+### 示例 4：审计日志
+
+调用 `write_file` 执行后，`.hooks_audit.jsonl` 追加一行（`ToolAuditHook`，`1127-1147`）：
+
+```json
+{"ts": "2026-12-15T12:00:00", "tool": "write_file", "input": {"path": "sandbox/demo_production/app.py", "content": "print(1)"}}
+```
+
+被策略拒绝的工具没有执行，因此不会进入 `after_tool_call`，不会产生审计行。
+
+### 示例 5：输出截断
+
+若工具输出超过 4000 字符，`OutputFormattingHook`（`1266-1292`）返回：
+
+```text
+<前 4000 个字符>
+
+[... 输出已截断，原始共 5231 字符，显示前 4000 字符]
+```
+
+### 示例 6：Stop Hook 重试
+
+1. 第一次模型最终回答少于 10 个字符或待办未完成：
+   - `on_stop` 返回 `block`；
+   - 主循环在 `1667-1690` 附近打印原因、追加 user 提醒、`stop_gate_retries += 1`、`continue`；
+2. 第二次最终回答时 `retry=1`，`StopQualityGateHook` 直接返回 `None`；
+3. 若此时仍有未完成待办，只打印 `[计划尚未办妥，Stop Hook 已提醒一次，暂不继续自动追问...]` 及剩余计划，然后结束本轮。
+
+---
+
+## 已知缺陷核对（静态检查，未运行）
+
+已按源码行号核对：
+
+1. **主 Agent 缺少 `list_mcp_servers` 工具 schema（沿用 step11）**
+   - 主 `TOOLS` 定义在 `1476-1594`，没有 `list_mcp_servers`；
+   - 系统提示词在 `1466` 仍提到它；
+   - `execute_main_tool` 在 `1373-1374` 有执行分支；
+   - `/mcp` 在 `1621-1624` 可用。
+2. **队友 schema 与执行分支不一致**
+   - 队友工具 schema 中包含 `list_mcp_servers`（`884`）；
+   - 队友 `_exec()`（`868-876`）没有处理该名字，调用返回未知队友工具错误。
+3. **Hook 仅覆盖主 Agent 路径**
+   - 主 Agent 所有非 `dispatch_subagent` 工具经 `execute_main_tool` 进入 Hook；
+   - `dispatch_subagent` 与子 Agent、队友线程内部工具不经过 Hook；
+   - `on_user_input`（`1035`）与 `on_session_start`（`1045`）在基类中定义，但主循环没有发射这两个事件。
+4. **策略匹配局限**
+   - `_match_pattern` 为区分大小写子串匹配（`1207`），没有 shell 解析/路径规范化；例如 `rm -rf /tmp` 会包含 `rm -rf /` 被误拦，大小写变体可绕过。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证。

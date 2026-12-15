@@ -1,5 +1,21 @@
 # `step07_memory_system.py` 详细解释
 
+> 导航：上一版 [step06_skills.explained.md](./step06_skills.explained.md)｜下一版 [step08_plan_todolist.explained.md](./step08_plan_todolist.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 环境/路径/压缩阈值常量 | `19-28` |
+| `SkillLoader` | `31-76` |
+| `MemoryStore` | `79-136` |
+| `_json_safe` / `_messages_to_text` / `_extract_tag` | `139-163` |
+| `build_system_prompt` | `165-190` |
+| `compact_history` | `192-234` |
+| `_TextExtractor` / `web_fetch` | `237-276` |
+| `TOOLS` / `execute_tool` | `279-342` |
+| 主循环 / 压缩调用 / 工具结果回填 | `345-384`（压缩在 `366-370`） |
+
 ## 一句话定位
 
 在 step06（技能系统）基础上加入**持久化分层记忆 + 历史对话自动压缩**：让 Agent 在单次会话中记住上下文，跨进程保留长期记忆、用户画像和每日情景，并在对话变长时把旧消息压缩成摘要，避免 `history` 无限增长。
@@ -192,7 +208,7 @@ flowchart TD
 - `<updated_memory>`：`MEMORY.md` 的完整新版本（不超过 3000 字，保留仍然有效的内容）；
 - `<updated_user>`：`USER.md` 的完整新版本（只有明确偏好信号才修改）。
 
-注意：如果模型输出缺失某些 XML 标签，`_extract_tag()` 返回空字符串，但 `compact_history()` 仍会截断 `history` 为最近 10 条并写入空内容（可能覆盖对应文件为空）。
+注意：如果模型输出缺失某些 XML 标签，`_extract_tag()` 返回空字符串；写回阶段有 `if episode:` / `if updated_memory:` / `if updated_user:` 守卫（`226-231` 行），缺失标签不会覆盖对应文件，但 `history` 仍会截断为最近 10 条并打印 `[记忆已压缩]`。
 
 ### 5.5 工具实现
 
@@ -246,7 +262,7 @@ sequenceDiagram
 1. **记忆只在最终回答时压缩**：工具调用链很长时，上下文可能临时超出阈值，直到本轮结束才处理。
 2. **历史流水未加载**：`history.jsonl` 只是追加日志，重启后 `history` 从空列表开始，跨进程上下文依赖 `MEMORY.md`、`USER.md` 和每日情景文件。
 3. **`next(...)` 无默认值**：若最终消息没有任何 text block，会抛 `StopIteration`。
-4. **压缩失败仍可能继续**：异常时保留完整 history 是安全的；但成功解析为空标签仍会截断并可能覆盖记忆文件为空。
+4. **压缩失败/标签缺失行为**：模型调用异常时保留完整 `history` 不截断；模型调用成功但 XML 标签缺失时，对应文件因 `if` 守卫不会更新，但 `history` 仍会被截断为最近 10 条。
 5. **每日情景无上限**：`append_today` 一直追加，没有截断或清理策略。
 6. **学习用途的安全边界**：`run_command` 使用 `shell=True`，没有用户确认；`web_fetch` 没有 URL 白名单（存在 SSRF 等风险）。仅在受信环境学习使用。
 
@@ -274,5 +290,60 @@ step07 把"一次性的聊天循环"升级为带记忆的 Agent：
 - 通过 `compact_history` 在合适时机把旧对话总结并持久化，只保留最近 10 条消息，控制上下文长度。
 
 查看该文件时重点理解：`build_system_prompt` 的注入顺序、`compact_history` 的触发条件与三步写回逻辑、以及主循环在 `stop_reason != "tool_use"` 时的处理。
+
+## 输入/输出示例
+
+### 示例 1：一次历史压缩
+
+**输入状态**（假设默认 `COMPACT_AFTER_MESSAGES=18`，本轮最终回答结束后）：
+
+- `history` 共 19 条消息（每条 user/assistant/tool_result 消息 dict 计 1 条）；
+- 实际触发位置：`step07_memory_system.py:366-370` 的最终回答分支调用 `compact_history(history)`。
+
+处理结果：
+
+- `old_messages = history[:-10]` → 9 条旧消息；
+- `recent_messages = history[-10:]` → 最近 10 条消息；
+- 旧消息与当前记忆/画像/今日情景被格式化进 `templates/agent/compact_prompt.md`；
+- 模型返回示例（XML 示意）：
+
+```xml
+<episode>
+## 14:30 排查脚本报错
+- 用户定位了 step07 的压缩触发条件
+- 确认只在 stop_reason != tool_use 时检查
+</episode>
+<updated_memory>
+# 长期记忆
+- 当前目标：学习 Agent 记忆系统
+</updated_memory>
+<updated_user>
+# 用户画像
+- 偏好中文解释
+</updated_user>
+```
+
+- 写回结果：`episode` 追加到 `memory/YYYY-MM-DD.md`；`updated_memory` 覆盖 `MEMORY.md`；`updated_user` 覆盖 `USER.md`；
+- 终端打印 `[记忆已压缩]: old=9 recent=10`；
+- 返回值是最近 10 条消息，原 `history` 被替换。
+
+### 示例 2：标签缺失
+
+若模型输出缺少 `<updated_memory>` 等标签，`_extract_tag()` 返回空字符串；`if updated_memory:` 判断不成立，对应文件**不会更新**，但 `history` 仍会截断为最近 10 条并打印 `[记忆已压缩]`。
+
+### 示例 3：模型调用异常
+
+压缩调用抛出异常时打印 `[记忆压缩失败，保留完整 history]: ...`，返回原完整 `history`，不截断、不写回任何记忆文件。
+
+---
+
+## 已知缺陷核对（静态检查）
+
+本次已按源码行号核对（未运行脚本）：
+
+- 压缩只在最终回答分支触发：`step07_memory_system.py:366-370`；
+- 阈值判断与最近 10 条保留：`193-199`；
+- 写回均有 `if` 保护，缺失标签不会清空文件：`226-231`；
+- `reply = next(b.text for b in message.content if b.type == "text")` 没有默认值（`367` 行），若最终消息没有 text block 会抛 `StopIteration`。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证所有外部文件与依赖。

@@ -1,5 +1,20 @@
 # `step08_plan_todolist.py` 详细解释
 
+> 导航：上一版 [step07_memory_system.explained.md](./step07_memory_system.explained.md)｜下一版 [step09_subagent.explained.md](./step09_subagent.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 路径常量 | `20-23` |
+| `SkillLoader` | `25-69` |
+| `MemoryStore`（只读） | `72-113` |
+| `_TextExtractor` / `web_fetch` | `127-170` |
+| Todo 状态常量 / `render_todos` / `update_todos` | `172-209` |
+| `build_system_prompt` | `211-241` |
+| `TOOLS`（含 `update_todos`） | `243-314` |
+| 主循环 / 未完成计划提醒 / 工具分发 | `316-402`（提醒在 `338-361`） |
+
 ## 一句话定位
 
 在 step07（记忆系统）基础上**去掉自动记忆压缩，加入 TodoList 计划工具与"未完成待办自动催办"机制**：让 Agent 先列出步骤、逐项推进，并在模型试图提前结束时检查计划是否仍有未完成项。
@@ -271,5 +286,86 @@ step08 的核心变化是"让 Agent 有显式的执行计划"：
 - `TODOS` + `update_todos` 把计划变成可校验的结构化状态；
 - 主循环在模型提前结束时检查未完成待办，自动追加提醒并继续执行；
 - 相比 step07 精简了记忆写入与压缩，专注于计划执行闭环。
+
+## 输入/输出示例
+
+### 示例 1：正常更新计划
+
+模型发起工具调用：
+
+```json
+{
+  "todos": [
+    {"id": 1, "content": "阅读源码", "status": "completed"},
+    {"id": 2, "content": "撰写解释文档", "status": "in_progress"},
+    {"id": 3, "content": "复核流程图", "status": "pending"}
+  ]
+}
+```
+
+`update_todos()` 返回的内容包含：各状态数量汇总 + `render_todos()` 文本，例如：
+
+```text
+[计划已更新] 共 3 项（完成 1 / 进行中 1 / 待办 1）
+[~] #2 撰写解释文档
+[ ] #3 复核流程图
+[x] #1 阅读源码
+```
+
+（渲染顺序以 `TODOS` 列表顺序为准；上面只示意内容构成。）
+
+### 示例 2：非法更新（两个 in_progress）
+
+```json
+{
+  "todos": [
+    {"id": 1, "content": "任务 A", "status": "in_progress"},
+    {"id": 2, "content": "任务 B", "status": "in_progress"}
+  ]
+}
+```
+
+`update_todos()` 检测到 `in_progress` 数量大于 1，返回错误字符串并**保持原 `TODOS` 不变**（`step08_plan_todolist.py:184-209`，校验在 `190` 行附近）。
+
+### 示例 3：未完成计划的自动催办
+
+模型输出最终回答后，主循环检查 `TODOS`（`338-361`）。若 `#2` 仍为 `in_progress`，终端会打印：
+
+```text
+[计划尚未办妥，继续执行...]
+[~] #2 撰写解释文档
+...
+```
+
+并向 `history` 追加一条 user 提醒消息：
+
+```text
+差事尚未办妥，以下任务仍未完成，请按计划继续执行，并按规矩更新 todolist 状态：
+[~] #2 撰写解释文档
+...
+```
+
+然后 `continue`，重新调用模型，直到全部 `completed` 或模型更新计划。全部完成后打印 `[最终计划状态 - 全部办妥]` 并执行 `TODOS = []`。
+
+### 示例 4：工具调用返回
+
+`tool_use` 的 `content` 会被包装为：
+
+```json
+{"type": "tool_result", "tool_use_id": "<block.id>", "content": "<工具返回字符串>"}
+```
+
+多个工具结果组成一条 `role="user"` 消息追加到 `history` 和 `history.jsonl`（`394-402`）。
+
+---
+
+## 已知缺陷核对（静态检查）
+
+本次已按源码行号核对（未运行脚本）：
+
+- 本文件没有 `execute_tool` 函数，主循环内联分发四个工具（`363-398`）；
+- 自动催办 `continue` 没有重试上限（`356` 行位于 `if unfinished` 分支内）；
+- `TODOS` 为全局变量，退出进程后不保留；
+- 记忆只读：`MemoryStore` 无 `write_memory` / `write_user` / `append_episode`，无 `compact_history`（`72-113`）。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证。

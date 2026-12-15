@@ -1,5 +1,19 @@
 # `step10_agent_team.py` 详细解释
 
+> 导航：上一版 [step09_subagent.explained.md](./step09_subagent.explained.md)｜下一版 [step11_mcp.explained.md](./step11_mcp.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 团队/消息常量 | `28-40` |
+| `SkillLoader` / `MemoryStore` / 基础工具 | `42-366` |
+| `build_subagent_prompt` / `SUBAGENT_SPECS` / `run_subagent` | `369-500` |
+| `MessageBus`（send / read_inbox / broadcast） | `503-558` |
+| `TeammateManager`（spawn / `_teammate_loop` / `_exec` / `_teammate_tools` / `list_all`） | `561-775` |
+| 主系统提示词 / `TOOLS` | `779-953` |
+| 主循环 / 斜杠命令 / 工具分发 / 最终回答提醒 | `957-1085`（`/team` `/inbox` 在 `964-974`） |
+
 ## 一句话定位
 
 在 step09（子 Agent 派单）基础上加入**可长期存活的 Agent 团队（Agent Team）**：主 Agent 作为 `lead`，可以招募常驻队友线程，通过基于文件的收件箱（MessageBus）给队友派任务、广播和收发消息；队友空闲时轮询收件箱，有任务就继续在同一会话上下文里工作。
@@ -432,5 +446,89 @@ step10 在单次子 Agent 之外提供了"长期团队"：
 - `MessageBus` 用 JSONL 收件箱实现 lead 与队友、队友之间的消息传递；
 - 队友拥有独立上下文，可反复接收任务并持续使用基础工具；
 - 主 Agent 通过 5 个团队工具组建、查看、派活和广播，同时保留一次性的 `dispatch_subagent`。
+
+## 输入/输出示例
+
+### 示例 1：向队友发送消息
+
+```python
+BUS.send("lead", "worker1", "请核对 step09 的并发逻辑", "message")
+```
+
+写入 `.team/inbox/worker1.jsonl` 的一行（示意）：
+
+```json
+{"type": "message", "from": "lead", "content": "请核对 step09 的并发逻辑", "timestamp": 1797338185.123}
+```
+
+返回值：`已送达 worker1 的 inbox：message`。
+
+队友 `read_inbox("worker1")` 取到消息后清空该文件，并把消息作为 user 内容追加到自己的 `messages`：
+
+```text
+<inbox>
+{"type": "message", "from": "lead", "content": "请核对 step09 的并发逻辑", "timestamp": 1797338185.123}
+</inbox>
+```
+
+### 示例 2：spawn 队友的两种结果
+
+首次创建：
+
+```text
+已召入/唤回队友 'worker1'（职司：coder），队友线程已启动
+```
+
+成员已存在且线程存活时再次 `spawn`（新任务进入 inbox）：
+
+```text
+'worker1' 已在队中，已把新差事送入 inbox
+```
+
+（对应 `TeammateManager.spawn`，`613-643`；线程存活判断在 `622-628`。）
+
+### 示例 3：队友完成并回禀
+
+队友模型最终输出后执行：
+
+```python
+BUS.send(name, "lead", final.strip())
+```
+
+终端打印类似 `[队友 worker1 空闲]: 本轮 3 次调用后回到 idle`，并把自身状态设为 `idle`。
+
+主端 `/inbox` 输出（读取并清空 lead 收件箱）：
+
+```json
+[
+  {
+    "type": "message",
+    "from": "worker1",
+    "content": "step09 并发派单结果已核对，未发现漏项。",
+    "timestamp": 1797338190.456
+  }
+]
+```
+
+### 示例 4：`/team` 输出
+
+```text
+Team: default
+  - worker1（coder）：idle
+  - worker2（reviewer）：offline（需重新 spawn 才会处理 inbox）
+```
+
+状态含义与 `list_all()` 实现对应（`759-768`）。
+
+---
+
+## 已知缺陷核对（静态检查）
+
+本次已按源码行号核对（未运行脚本）：
+
+- `MessageBus.send` 追加文件、`read_inbox` 读取后 `write_text("")` 清空（`510-546`），没有文件锁/ACK；
+- `spawn` 对已存在且存活线程只投递 inbox，不会更新线程捕获的 system prompt/role（`613-643`）；
+- 队友 `_teammate_loop` 的 `messages` 跨任务保留且不压缩（`655-714`）；
+- lead 收件箱只在模型调用 `read_inbox` 工具或用户输入 `/inbox` 时读取（`1046-1047`、`971-974`）。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证。

@@ -1,5 +1,23 @@
 # `step11_mcp.py` 详细解释
 
+> 导航：上一版 [step10_agent_team.explained.md](./step10_agent_team.explained.md)｜下一版 [step12_hooks.explained.md](./step12_hooks.explained.md)｜总览 [CODE_EXPLAINED.md](./CODE_EXPLAINED.md)
+
+## 源码锚点
+
+| 内容 | 行号 |
+|------|------|
+| 路径常量（含 `MCP_CONFIG_PATH`） | `31-38` |
+| 基础工具 / `execute_basic_tool` | `236-374` |
+| `_mcp_tool_name` / `_result_to_text` | `377-392` |
+| `MCPClient`（list_tools / call_tool） | `395-426` |
+| `MCPConfig` / `load_mcp_clients` | `429-471` |
+| 全局注册表 / `list_mcp_servers` / `build_tool_schemas` | `474-509` |
+| 子 Agent 规格与 `run_subagent` | `515-647` |
+| `MessageBus` / `TeammateManager` | `649-933`（队友工具在 `866-914`） |
+| 主系统提示词 / `TOOLS` | `935-1114` |
+| MCP 启动加载 | `1116-1117` |
+| 主循环 / `/mcp` / MCP 调用分支 | `1123-1260`（`/mcp` 在 `1141`，调用分支在 `1199` 起） |
+
 ## 一句话定位
 
 在 step10（Agent 团队）基础上接入 **MCP（Model Context Protocol）外部工具**：启动时读取项目根目录 `mcp_servers.json`，通过 stdio 模式连接 MCP Server，把服务器提供的工具动态转成 Anthropic 工具 schema 注入主 Agent；主 Agent 可以直接调用 `mcp_{server}_{tool}` 工具。
@@ -370,5 +388,90 @@ step11 为 Agent 打开外部工具生态：
 - 启动时动态发现工具并映射为 `mcp_{server}_{tool}`，自动合并进主 Agent 的工具定义；
 - 调用时同步包装异步 MCP SDK，使用 stdio 会话执行 `tools/call`，把复杂结果转成文本喂回模型；
 - 保留 step10 的团队、子 Agent、TodoList 和记忆注入，但 MCP 目前只对主 Agent 开放。
+
+## 输入/输出示例
+
+### 示例 1：发现时间工具
+
+`mcp_servers.json` 配置：
+
+```json
+{
+  "servers": {
+    "time": {
+      "enabled": true,
+      "command": ".venv/bin/python",
+      "args": ["build-agent-example/mcp_server_time.py"]
+    }
+  }
+}
+```
+
+启动过程（`1116-1117`，`load_mcp_clients` 在 `453-471`）：
+
+1. `MCPConfig` 解析配置；
+2. 启动 `.venv/bin/python build-agent-example/mcp_server_time.py`；
+3. `MCPClient.list_tools()` 获取工具清单；
+4. 若 Server 提供 `get_current_time`，注册名为：
+
+```text
+mcp_time_get_current_time
+```
+
+5. 终端打印类似：
+
+```text
+[MCP] 已连接 'time'，提供 1 个工具
+```
+
+6. `build_tool_schemas(TOOLS)` 把 `mcp_time_get_current_time` 的 `input_schema` 追加到主 Agent 工具列表。
+
+### 示例 2：调用 MCP 工具
+
+模型返回 `tool_use`：
+
+```json
+{
+  "name": "mcp_time_get_current_time",
+  "input": {}
+}
+```
+
+主循环检测 `block.name in MCP_TOOL_MAP`，取回 `(client, tool)` 并通过 `client.call_tool(tool.name, inp)` 调用真实 MCP 工具名 `get_current_time`；结果经 `_result_to_text()` 压平成字符串放入 `tool_result`。若 Server 返回无内容，则结果文本为 `(empty MCP result)`。
+
+### 示例 3：`/mcp` 输出
+
+```text
+## time
+- `mcp_time_get_current_time` (get_current_time): 获取当前时间
+```
+
+### 示例 4：Server 启动失败
+
+```text
+[warning] MCP server 'time' 启动失败：<异常信息>
+```
+
+该 Server 被跳过，不影响其他 Server 启动和主循环继续运行（`469-470`）。
+
+---
+
+## 已知缺陷核对（静态检查，未运行）
+
+已按源码行号核对 step11 中的不一致点：
+
+1. **主 Agent 缺少 `list_mcp_servers` 工具 schema**
+   - 主 `TOOLS` 定义在 `1000-1114`，其中没有 `list_mcp_servers`；
+   - 系统提示词在 `998` 行仍提示"不确定时可调用 `list_mcp_servers`"；
+   - 主循环在 `1199-1200` 有对应执行分支；
+   - 用户输入 `/mcp` 在 `1141-1144` 可直接工作。
+   - 结论：模型无法通过 API 工具定义发现/调用 `list_mcp_servers`，但 `/mcp` 可用。
+2. **队友有 schema 但无执行分支**
+   - `_teammate_tools()` 在 `876-914` 中加入了 `list_mcp_servers` schema（`882` 行）；
+   - `_exec()` 在 `866-874` 只处理 `_TOOL_SCHEMAS`、`send_message`、`read_inbox`，因此队友调用 `list_mcp_servers` 会得到未知工具错误；且队友工具列表没有动态 MCP 工具。
+3. **子 Agent 不可用 MCP**
+   - `run_subagent`（`596-647`）仅使用 `_TOOL_SCHEMAS` 白名单；`execute_basic_tool`（`236-374`）没有 MCP 分支。
+4. **每次 call_tool 都新开子进程**
+   - `MCPClient.call_tool` → `asyncio.run(_acall_tool)` → `stdio_client` 新会话（`410-423`），`stop()` 为空实现（`425-426`）。
 
 > 说明：本文基于源码静态分析编写，未实际运行脚本验证；具体 MCP Server 行为取决于 `mcp_server_time.py` 与安装的 `mcp` 包版本。
